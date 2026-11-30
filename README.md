@@ -1,98 +1,106 @@
-# SL5-ThreatBench: A Plain-English Research Paper & Engineering Guide for Track 2 Threat Modelling
+# SL5-ThreatBench: Plain-English Research Guide for AI Data Centre Threat Modelling
 
-> **Apart Research × Security Level 5 (SL5) Sprint — Track 2: Threat Modelling**  
-> **Workspace:** `d:\Hitesh2\TM` | **Agent Stack:** LangGraph + LangChain + Gemini | **Data Policy:** 100% Public Primary Artifacts
+> **Repository:** [github.com/hitesh091/Datacentre-threat-modelling](https://github.com/hitesh091/Datacentre-threat-modelling) | **Stack:** LangGraph + LangChain + Gemini | **Data:** 100% Public Sources
 
 ---
 
 ## 1. Front Matter
 
-### Abstract
-Securing frontier AI data centres against top-priority nation-state adversaries (**Security Level 5 / SL5**) requires whole-system threat models spanning software, hardware accelerators, physical SCIF-grade facilities, supply chains, and insider personnel. Existing LLM threat-modelling tools focus predominantly on single-application STRIDE checklists and remain largely uncalibrated against held-out expert audits or physical-plus-digital security standards. **SL5-ThreatBench** is an open-source **LangGraph** evaluation suite answering all five Track 2 research questions using strictly public primary artifacts: (1) benchmarking `single_prompt`, `stride_checklist`, and `generator_reviewer` agents over repeated runs against the **17 held-out findings** of the 2019 Trail of Bits Kubernetes security audit; (2) contrasting 4-step **STPA-Sec** control-loop analysis against component **STRIDE** on a notional five-stream SL5 facility to uncover *"no broken part"* interaction flaws; (3) compiling public architecture documentation into schema-verified **Threagile YAML** while filtering out physical buildings and personnel; (4) mapping all **60 SL5 v0.1.3 controls** plus **6 ICD 705 facility blocks** onto **RAND's 38 model-weight attack vectors** with stratified human error-rate auditing; and (5) evaluating a non-destructive **Generator + Evidence-Critic** attack-tree workflow (*"attack trees that argue back"*) against three competing agent architectures on quality versus token cost. All datasets, unit tests, and submission pipelines are verified; live Gemini empirical metrics await API/OAuth execution via your Google AI Pro / Google AI Studio setup.
+### Abstract (In Plain English)
+Imagine a company builds a massive AI data centre holding a frontier AI model ("model weights" — the billion-dollar brain of the AI). A top nation-state spy agency wants to steal it. Normally, human security experts spend **months** writing a **threat model** (a map of *everything that can go wrong* and *how defenses stop it*). Existing AI threat-modelling tools mostly check single web apps with basic checklists and don't tell you when the AI misses real attacks or hallucinates fake ones.
 
-### Final Numbers at a Glance (Verified Corpus & Live Benchmark Status)
+**SL5-ThreatBench** is an open-source **LangGraph** test suite that puts AI threat-modelling agents through **five real tests (`exp1`–`exp5`)** using strictly public data:
+1. **`exp1`:** Can AI find **17 real human-discovered Kubernetes bugs** without hallucinating fake ones or changing its answer every run?
+2. **`exp2`:** Can AI run **STPA-Sec** (a control-loop safety/security method) to catch data-centre attacks where *no single part is broken* that normal **STRIDE** checklists miss?
+3. **`exp3`:** Can AI read messy system docs and extract a valid **Threagile YAML** architecture map while kicking out physical buildings and people?
+4. **`exp4`:** Can AI map **60 SL5 security rules (+ 6 building rules)** onto **38 real ways to steal AI weights**, list the gaps, and let a human check its error rate?
+5. **`exp5`:** Does an **attack-tree AI that argues with a Critic** (without deleting creative guesses) beat a single prompt, and how do 4 agent setups compare on quality vs. token cost?
 
-**A. Verified Primary Corpus & Pipeline Checks (Observed Locally)**
+### Final Numbers at a Glance
 
-| Artifact / Check | Observed Verified Count | Source / Verification |
+**A. Verified Datasets & Offline Pipeline Checks (Observed Today)**
+
+| What We Verified | Exact Verified Number | Where It Lives |
 | :--- | :--- | :--- |
-| Held-out Kubernetes Expert Threats (Q1) | **17 / 17 findings** (`TOB-K8S-TM01`–`TM17`), **0 leaks** in arch doc | [k8s_2019_audit_threats.json](data/processed/k8s_2019_audit_threats.json) |
-| SL5 Standard v0.1.3 Controls & Facility (Q2, Q4) | **60 / 60 controls** (12 NIST families) + **6 ICD 705 blocks** | [sl5_60_controls.json](data/processed/sl5_60_controls.json) |
-| RAND RR-A2849-1 Model-Weight Threats (Q4, Q5) | **38 / 38 vectors** across **9 categories** (**9** OC4/5-only vectors) | [rand_38_vectors.json](data/processed/rand_38_vectors.json) |
-| Threagile Hand-Written Reference YAMLs (Q3) | K8s (**3** DA, **9** TA, **3** TB, **9** flows); SL5 (**4** DA, **7** TA, **3** TB, **6** flows); **0** schema errors | [threagile_k8s_ground_truth.yaml](data/processed/threagile_k8s_ground_truth.yaml), [threagile_sl5_ground_truth.yaml](data/processed/threagile_sl5_ground_truth.yaml) |
-| Automated Verification Suite (`pytest`) | **5 / 5 tests passing** (3.57s–4.12s, offline stub graphs + 5 test plots) | [test_tm_pipeline.py](tests/test_tm_pipeline.py) |
-| Apart Submission Report Validator | **199-word abstract** (target 150–250), **4 main pages** (cap 8), **5 PDF pages total** | [build_report.py](scripts/build_report.py) |
+| **Kubernetes Real Bugs (Held-Out Truth for `exp1`)** | **17 / 17 findings** (`TOB-K8S-TM01`–`TM17`), **0 leaked** in input docs | [k8s_2019_audit_threats.json](data/processed/k8s_2019_audit_threats.json) |
+| **SL5 Security Rules (`exp2`, `exp4`)** | **60 / 60 controls** (12 families) + **6 ICD 705 building blocks** | [sl5_60_controls.json](data/processed/sl5_60_controls.json) |
+| **RAND Model-Weight Attacks (`exp4`, `exp5`)** | **38 / 38 attack vectors** across **9 categories** (**9** state-level-only vectors) | [rand_38_vectors.json](data/processed/rand_38_vectors.json) |
+| **Threagile Reference Maps (`exp3`)** | K8s (**3** data, **9** tech, **3** zones, **9** flows); SL5 (**4** data, **7** tech, **3** zones, **6** flows); **0** schema errors | [threagile_k8s_ground_truth.yaml](data/processed/threagile_k8s_ground_truth.yaml), [threagile_sl5_ground_truth.yaml](data/processed/threagile_sl5_ground_truth.yaml) |
+| **Automated Code & Graph Checks (`pytest`)** | **5 / 5 tests passing** (offline stub graphs, metrics, schema, 5 PNG plots) | [test_tm_pipeline.py](tests/test_tm_pipeline.py) |
+| **Apart Submission Paper Builder** | **199-word abstract** (target 150–250), **4 main pages** (cap 8), **5 PDF pages total** | [build_report.py](scripts/build_report.py) |
 
-**B. Empirical Gemini Benchmark Numbers (`exp1`–`exp5`)**
-- **Current Run Status:** `PENDING LIVE GEMINI RUN` (`results/runs/` contains only `.gitkeep` because no live `GEMINI_API_KEY` or `gemini` OAuth session is configured in this offline workspace).
-- Once you run `scripts/run_all.py`, all live numbers (Coverage %, Hand-Checked Invalid Rate %, Fleiss' κ, STPA-Sec Unique %, Threagile Macro-F1, RAND-38 Gap Count, Mapping Error Rate %, and Cost-vs-Recall Pareto values) populate automatically into `results/runs/*.json`, `results/figures/fig1..fig5.png`, and `report/Apart_Track2_Submission.pdf`.
+**B. Live Gemini Experiment Results (`exp1`–`exp5`)**
+- **Status:** `PENDING LIVE GEMINI RUN` (`results/runs/` holds only `.gitkeep` because no live `GEMINI_API_KEY` or `gemini` OAuth login has run yet).
+- **What happens when you run `run_all.py`:** All live scores (Coverage %, Human-Checked Invalid Rate %, Fleiss' κ, STPA-Sec Unique %, Threagile F1, Gap List, Mapping Error Rate %, and Cost-vs-Recall plots) are automatically saved into `results/runs/*.json`, `results/figures/fig1..fig5.png`, and `report/Apart_Track2_Submission.pdf`.
 
 ### Theory of Change: How This Verification Pipeline Defends Frontier AI Data Centres
-Single-pass LLM threat models fail silently: they miss subtle default-configuration bugs, hallucinate threats that waste analyst time, ignore physical or organizational interactions, and delete speculative attack ideas prematurely. **SL5-ThreatBench** defends frontier AI data centres by shifting AI threat modelling from *unverified prose generation* to **mechanically checkable verification pipelines**:
-1. **Separation of Proposal and Audit:** Every LangGraph pipeline separates drafting (`Generator` / `Extractor` / `Mapper`) from checking (`Reviewer` / `Schema Validator` / `Evidence Critic` / `Stratified Audit Sampler`).
-2. **Assurance Step-by-Step:** Just as a formal proof lets a verifier catch a faulty step, our typed Pydantic schemas, Threagile referential-integrity repairs, row-by-row SL5↔RAND rationales, and non-destructive Critic labels (`documented | plausible | speculative`) expose *where* an LLM is wrong or overconfident before engineers commit billions to facility concrete and hardware procurement.
-3. **Focusing Scarcest Resource (Cleared Human Experts):** Instead of reading 40 pages of raw prose, human defenders audit concise, targeted artifacts—unmatched threats (`exp1_extra_threats_hand_audit.csv`), a stratified 30-row control mapping sample (`exp4_*_random_audit_sample.csv`), and cross-stream STPA-Sec loss scenarios (`exp2`).
+Asking one AI prompt to "threat-model a data centre" is risky—it misses silent bugs, makes up fake threats, ignores physical/human tricks, and gives different answers every time. Our pipeline protects frontier AI data centres in three simple ways:
+1. **Never Trust One Pass — Separate Builder from Checker:** Every LangGraph workflow pairs an AI that *proposes* (`Generator`, `Extractor`, `Mapper`) with a checker (`Reviewer`, `Schema Validator`, `Evidence Critic`, or `Human Audit Sampler`).
+2. **Catch Mistakes Before Concrete Is Poured:** Just like checking math step-by-step, our YAML validator, row-by-row control tables, and non-destructive Critic tags (`documented | plausible | speculative`) show *where* an AI is right or wrong while teams still have years to design buildings and hardware.
+3. **Save Human Experts for What Only Humans Can Do:** Instead of reading 40 pages of AI fluff, human security engineers only spend 20–30 minutes grading the tricky edge cases (`exp1_extra_threats_hand_audit.csv` and the 30-row `exp4_*_random_audit_sample.csv`).
 
 ---
 
 ## 2. Introduction and Related Work
 
 ### Defining the Whole-Facility SL5 Threat Model
-Most software threat modelling assumes a **criminal-level attacker** targeting **one web or network application**. By contrast, the **SL5 Standard for AI Security (v0.1.3)**—named after Security Level 5 in RAND's *Securing AI Model Weights* (Nevo et al., 2024)—targets **Operational Capacity OC5**: top-priority operations by the world's most cyber-capable nation-state institutions (up to 1,000+ specialists, budgets approaching \$1B, state legal/intelligence infrastructure, and expertise years ahead of the public state of the art).
+Normal software security assumes a **criminal hacker** attacking **one app** (like a website).
+In **Security Level 5 (SL5)**, the attacker is a **top-priority nation-state intelligence agency (OC5)**—with hundreds of specialists, huge budgets, and years of preparation—and the target is an **entire AI data centre** across **5 coupled layers ("streams")**:
+1. **Network:** Air-gapped internal network, isolated Weight Enclaves with hard bandwidth caps, and post-quantum encryptors.
+2. **Physical (ICD 705):** Concrete SCIF-style "Red Zones", mantrap doors, RF shielding (TEMPEST), and alarmed fiber conduits.
+3. **Machine (Hardware):** AI chips with built-in roots of trust, encrypted chip-to-chip links, and signed-only code execution.
+4. **Personnel:** Background vetting (Sensitivity Levels) and two-person rules so no single insider can steal weights.
+5. **Supply Chain:** Verified server/chip vendors (`SR-13`) so spy hardware isn't planted before delivery.
 
-Protecting frontier model weights and cryptographic keys against an OC5 adversary requires modelling **an entire facility across five coupled security streams** (Thiergart et al., 2026):
-1. **Network:** Air-gapped SL5 Network, single-facility Weight Enclaves with hard outbound bandwidth limits, and dual inline post-quantum encryptors.
-2. **Physical (ICD 705):** Six-sided SCIF-grade Red Zones, mantraps, acoustic attenuation, 100 dB rack shielding, TEMPEST countermeasures, and Protected Distribution Systems (PDS).
-3. **Machine:** Accelerators with integrated root-of-trust, device-controlled memory isolation (excluding host CPU from the trusted computing base), interconnect encryption, and signed code execution.
-4. **Personnel:** Graduated Sensitivity Levels (SenL 1–5), two-person dual authorization, and insider-threat monitoring.
-5. **Supply Chain:** Hardware authenticity inspection, diverse supplier bases, sub-tier flow-down, and NIST SP 800-161 `SR-13` supplier inventories.
+### What You Should Know vs. What You Can Ignore
+- **Know this:** You are only evaluating *how well LangGraph + Gemini performs* on those 5 tests (`exp1`–`exp5`), including checking a small CSV sample by hand so you can honestly report where the AI got things wrong.
+- **Ignore this:** You do **not** need to memorize all 60 NIST/SL5 control codes, all 38 RAND vectors, or LangGraph/TF-IDF plumbing code—the scripts load and score everything automatically.
 
 ### Our Main Contributions
-1. **Unified Five-Question Track 2 Benchmark (`SL5-ThreatBench`):** Operationalizes all five Sprint Track 2 questions into reproducible LangGraph `StateGraph` workflows backed by curated, zero-leakage primary datasets (Kubernetes 2019 Audit, SL5 v0.1.3, RAND RR-A2849-1, and Threagile).
-2. **Whole-System Methodology Comparison:** Pairs component-centric STRIDE against a 4-stage **STPA-Sec** control-loop pipeline to surface *"no broken part"* cross-stream attack paths, alongside a four-topology **Architecture Bake-Off** (`single_prompt`, `plan_and_execute`, `generator_critic`, `d_cipher_planner_executors`) trading off recall against token cost.
-3. **Auditable Verification Artifacts & Non-Destructive Critique:** Implements automated Threagile schema/scope enforcement (separating physical buildings/people from software/networks), expert-auditable SL5↔RAND mapping matrices with stratified 30-row error-rate sampling, and non-destructive attack-tree evidence tagging (`documented | plausible | speculative`).
+1. **All 5 Track 2 Questions in One Runnable Benchmark:** Turns the Sprint's 5 open questions into working LangGraph workflows backed by real public ground-truth datasets.
+2. **Whole-System Comparison (`STRIDE` vs. `STPA-Sec` + 4-Agent Bake-Off):** Tests whether control-loop thinking catches *"no broken part"* facility attacks and measures which agent design gives the best threat recall per token.
+3. **Honest Human-in-the-Loop Verification:** Automatically exports unmatched threats, Threagile scope leaks, and a 30-row stratified mapping sample so humans can measure true AI error rates instead of guessing.
 
-### Contrast with Application-Only Tools & Prior Benchmarks
+### How This Differs from Application-Only Tools & Prior Studies
 
-| Existing Tool / Benchmark | What It Does | Key Limitation vs. Whole-Facility SL5 | How `SL5-ThreatBench` Differs |
+| Existing Tool / Paper | What It Does | Why It's Not Enough for SL5 | What `SL5-ThreatBench` Adds |
 | :--- | :--- | :--- | :--- |
-| **STRIDE GPT** (`mrwadams`, n.d.) | Prompts LLMs to emit STRIDE threats & attack trees for an app description. | Single-application scope; no held-out ground-truth scoring, variance checks, or facility/physical/HUMINT streams. | Benchmarks 3 setups across `N=3` runs against **17 held-out K8s audit findings** + adds whole-facility STPA-Sec & RAND-38 evaluation. |
-| **Threagile** (`Schneider, 2020`) | Threat-Modelling-as-Code YAML engine analyzing software DFDs and trust zones. | Models **software and networks only**—excludes physical buildings, guards, HVAC, and personnel; YAML must be written by hand. | Automates public-doc → Threagile YAML extraction via cyclic validation/repair while logging excluded physical/human entities & scoring F1. |
-| **5G STRIDE Benchmarks** (`AbdulGhaffar & Matrawy, 2025`; `Pourhanifeh et al., 2026`) | Evaluates LLMs sorting pre-known 5G threats into the 6 STRIDE letters. | Tests *classification of given threats*, not end-to-end discovery from system docs; domain-adapted models didn't reliably beat general LLMs. | Measures **end-to-end threat discovery recall**, extra-threat `invalid_rate`, and repeated-run **Fleiss' κ** on raw architecture specs. |
-| **ASTRIDE** (`Bandara et al., 2025`) & **OWASP Agentic Top 10** (`2025`) | Extends STRIDE to agentic-AI software architectures and DFDs. | Focuses on agent application software rather than air-gapped data centres, TEMPEST, supply chain, and ICD 705 controls. | Integrates all **60 SL5 controls + 6 ICD 705 blocks** and evaluates coverage against RAND's 38 cyber+physical+HUMINT weight-theft vectors. |
-| **ChatGPT STPA** (`Qi et al., 2025`) & **D-CIPHER** (`Udeshi et al., 2025`) | Case study of ChatGPT on car braking STPA (unreliable solo); Planner-Executor agents for CTFs. | STPA case covered safety (not adversarial security across 5 facility streams); D-CIPHER targeted offensive CTFs, not defensive architecture trees. | Adapts 4-stage **STPA-Sec** (Young & Leveson, 2014) to SL5 security and tests a defensive D-CIPHER-style Planner-Executor topology in `exp5`. |
+| **STRIDE GPT** (`mrwadams`) | Asks an LLM for STRIDE threats on one software app. | No held-out grading, no variance check, and ignores buildings/chips/insiders. | Tests 3 agent setups × 3 runs against **17 real K8s bugs** + adds whole-facility STPA-Sec & RAND-38. |
+| **Threagile** (`Schneider, 2020`) | Checks a YAML architecture diagram for security risks. | Only models **software & networks** (not buildings/people), and humans must write the YAML by hand. | Uses a LangGraph loop to write, validate, and fix Threagile YAML while stripping out physical buildings/people. |
+| **5G STRIDE Papers** (`AbdulGhaffar & Matrawy, 2025`; `Pourhanifeh et al., 2026`) | Tests LLMs sorting *already-known* 5G threats into STRIDE labels. | Sorting given threats is much easier than discovering threats from raw system docs. | Measures **end-to-end threat discovery**, hallucinated extras (`invalid_rate`), and repeat-run agreement. |
+| **ASTRIDE** (`Bandara et al., 2025`) & **OWASP Agentic** (`2025`) | Threat-models AI agent apps and their data-flow diagrams. | Focuses on agent app software, not air-gapped data centres, TEMPEST, or supply chains. | Covers all **60 SL5 controls + 6 ICD 705 blocks** mapped onto RAND's **38 cyber + physical + insider attacks**. |
+| **ChatGPT STPA** (`Qi et al., 2025`) & **D-CIPHER** (`Udeshi et al., 2025`) | Tested ChatGPT on car braking STPA (unreliable solo); Planner-Executor agents for CTFs. | Car braking is safety (not spies); D-CIPHER targeted offensive CTFs, not defensive trees. | Adapts 4-step **STPA-Sec** to SL5 security and tests a defensive Planner-Executor setup in `exp5`. |
 
-👉 *See [docs/RESEARCH_GUIDE.md](docs/RESEARCH_GUIDE.md) for a plain-English walkthrough of every Screenshot question (Q1–Q5).*
+👉 *For full plain-English Q&A on each Screenshot question, see [docs/RESEARCH_GUIDE.md](docs/RESEARCH_GUIDE.md).*
 
 ---
 
 ## 3. Methods and Results
 
-### Exact Model Versions, Decoding Parameters & Replicability Protocol
-All workflows run through our unified factory ([llm_factory.py](src/tm_research/agents/llm_factory.py)) supporting both `google_ai_studio` (`ChatGoogleGenerativeAI` with `GEMINI_API_KEY`) and `gemini_cli` (`GeminiCLIChatModel` wrapping `@google/gemini-cli --output-format json` for Google AI Pro OAuth):
+### Exact Model Versions, Decoding Settings & Replicability
+Every experiment calls Gemini through one shared factory ([llm_factory.py](src/tm_research/agents/llm_factory.py)) supporting both `google_ai_studio` (`GEMINI_API_KEY`) and `gemini_cli` (`@google/gemini-cli` OAuth):
 
-| Parameter / Setting | Exact Configured Value | Where Set |
+| Setting | Exact Value in Code | Why We Chose It |
 | :--- | :--- | :--- |
-| **Target Gemini Models** | `gemini-3.8-flash` (`$0.75/$3.75` per 1M tok), `gemini-4-hydrogen` (`$1.50/$7.50` per 1M tok) | `.env.example`, `llm_factory.py` (`MODEL_PRICING_PER_1M`) |
-| **Decoding Temperatures** | `exp1`: **0.3** (to measure multi-run variance); `exp2`: **0.2**; `exp3`: **0.1** (strict schema fidelity); `exp4`: **0.1** (deterministic control mapping); `exp5`: **0.3** (creative tree exploration); factory default: **0.2** | `exp1`..`exp5`, `build_chat_model()` |
-| **Repeated Runs & Loops** | `exp1` `n_runs`: **3**; `exp3` max repair retries: **2** (`retries < 2`); `exp4` `recursion_limit`: **40** (12 NIST families + ICD705); `exp5` `recursion_limit`: **20** | `run_all.py`, `exp1`..`exp5` |
-| **Rate-Limit & Retry Guard** | `RateLimiter(rpm=3)` default (`TM_RPM_LIMIT=3`), `max_retries=3` (`TM_MAX_RETRIES=3`), exponential backoff `4s..60s` on `429 RESOURCE_EXHAUSTED` | `.env.example`, `llm_factory.py` |
-| **Structured Output Parsing** | Native `.with_structured_output(schema)` first (for AI Studio), automatic JSON-Schema prompt + Pydantic v2 validation + **1 self-repair retry** fallback | `invoke_structured()` |
-| **Pre-Registered Matching** | Pure-NumPy unigram+bigram TF-IDF cosine `>= 0.18` **OR** content-token Jaccard `>= 0.20` (for Threagile entity names: `0.25` / `0.33`) | [metrics.py](src/tm_research/eval/metrics.py) |
-| **Human Audit Sampling** | Stratified random sample `sample_size=30`, `seed=42` proportional across `direct`, `partial`, `indirect` links | `exp4_sl5_rand_mapper.py`, `sample_mappings_for_human_audit()` |
+| **Gemini Models** | `gemini-3.8-flash` (`$0.75/$3.75` per 1M tok), `gemini-4-hydrogen` (`$1.50/$7.50` per 1M tok) | Fast vs. frontier agentic models, both available on Google AI Studio Free Tier |
+| **Temperatures** | `exp1`: **0.3**, `exp2`: **0.2**, `exp3`: **0.1**, `exp4`: **0.1**, `exp5`: **0.3** (default `0.2`) | Low (`0.1`) for strict YAML/control mapping; `0.3` to test variance & tree breadth |
+| **Runs & Retries** | `exp1`: **3 runs** (`n_runs=3`); `exp3`: max **2** YAML repair loops; `exp4` limit `40`; `exp5` limit `20` | Measures agreement across runs while preventing infinite loops |
+| **Rate-Limit Guard** | `RateLimiter(rpm=3)`, `max_retries=3`, backoff `4s–60s` on `429 RESOURCE_EXHAUSTED` | Keeps free-tier / OAuth runs reliable without hitting quota crashes |
+| **Structured JSON** | Native `.with_structured_output()` first, JSON-Schema + Pydantic + **1 auto-repair** fallback | Works cleanly across both Python API keys and CLI OAuth |
+| **Matching & Audit** | TF-IDF cosine `>= 0.18` or token Jaccard `>= 0.20`; `exp4` audit sample `n=30, seed=42` | Reproducible scoring + fair human check across `direct / partial / indirect` |
 
-### Failed Experiments & Engineering Pivots (Documented for Replicability)
-1. **C-Extension DLL Blocking in Windows Sandbox (`sklearn` / `scipy` / `pandas`):** Importing `TfidfVectorizer` and `seaborn` triggered `ImportError: DLL load failed while importing _gufuncs` / `hashtable` under Windows Application Control. **Fix:** Replaced `sklearn`/`scipy` TF-IDF with a pure-Python + NumPy unigram/bigram TF-IDF matrix in `metrics.py`, and replaced `seaborn` crosstab heatmaps with pure `matplotlib` + `csv` in `plots.py` (dropping runtime dependencies cleanly and cutting test execution to ~3.6s).
-2. **Headless Browser PDF Export Failure Inside Sandbox (`msedge` / `chrome`):** `msedge --headless --print-to-pdf` failed silently when spawned from a restricted sandbox without emitting a PDF file. **Fix:** Built a deterministic pure-Python Letter-size renderer (`_render_pdf_fpdf` using `fpdf2`) in `build_report.py` with programmatic page-count auditing via `pypdf`.
-3. **Multi-Line Heading Wrapping Dropping `TOB-K8S-TM05`:** Our initial single-line PDF regex captured 16/17 Kubernetes findings because Finding 5 (*"Credentials exposed in environment variables and command-line / arguments"*) wrapped across two lines. **Fix:** Updated the regex in `build_datasets.py` to match up to 3 lines before `Severity:`, recovering **17/17** findings cleanly.
-4. **False-Positive Threagile Scope Filter on `"guard"`:** Matching bare substring `"guard"` flagged `enclave-bandwidth-guard` (a valid software/hardware boundary component) as a human security guard. **Fix:** Narrowed `NON_SOFTWARE_KEYWORDS` in `metrics.py` to explicit physical/human phrases (`"security guard"`, `"human guard"`, `"security-guard"`, `"mantrap"`, `"building"`, `"hvac"`, etc.).
-5. **CLI OAuth Structured Output Compatibility:** `GeminiCLIChatModel` wraps subprocess stdout JSON rather than native LangChain tool-calling bindings, so `.with_structured_output()` is bypassed for CLI mode in favor of explicit JSON-Schema injection + Pydantic validation + 1 self-repair turn (`invoke_structured`).
+### What Broke & What We Fixed (So You Can Replicate Easily)
+1. **`sklearn` / `scipy` / `pandas` DLL Block on Windows:** Windows Application Control blocked C-extension DLLs (`_gufuncs`, `hashtable`) inside `sklearn` and `pandas`. **Fix:** Rewrote TF-IDF matching in pure Python + NumPy ([metrics.py](src/tm_research/eval/metrics.py)) and heatmaps in pure Matplotlib ([plots.py](src/tm_research/eval/plots.py)).
+2. **Browser PDF Export Blocked in Sandbox:** Headless Edge/Chrome failed to write PDFs inside the sandbox. **Fix:** Built a pure-Python PDF generator with `fpdf2` in [build_report.py](scripts/build_report.py) plus automatic page counting with `pypdf`.
+3. **Kubernetes PDF Multi-Line Title Bug:** Finding 5 (`TOB-K8S-TM05`) wrapped across two lines in the PDF, causing our first regex to find 16/17 bugs. **Fix:** Updated [build_datasets.py](scripts/build_datasets.py) to match multi-line titles cleanly (recovering **17/17**).
+4. **Threagile `"guard"` False Positive:** Checking for `"guard"` accidentally flagged `enclave-bandwidth-guard` (a real network component) as a human security guard. **Fix:** Restricted `NON_SOFTWARE_KEYWORDS` to human/physical phrases (`"security guard"`, `"human guard"`, `"mantrap"`, etc.).
+5. **CLI OAuth JSON Support:** `@google/gemini-cli` prints JSON over stdout rather than supporting `.with_structured_output()`, so `invoke_structured()` automatically uses schema prompting + 1-pass repair.
 
-### Numbered Figures & Empirical Comparison Tables
+### Numbered Figures & Comparison Tables
 
-> **Transparency Notice:** Figures 1–5 are rendered automatically into `results/figures/` by [plots.py](src/tm_research/eval/plots.py) (`test_plots_render_from_synthetic_run_files` verifies all 5 PNG plotters succeed cleanly). Until you run `scripts/run_all.py` with a live Gemini key or OAuth session, live benchmark cells below are explicitly marked `[PENDING LIVE RUN]`.
+> **Transparency Note:** Figures 1–5 are generated automatically into `results/figures/` by [plots.py](src/tm_research/eval/plots.py) once live runs complete (`test_plots_render_from_synthetic_run_files` already verifies all 5 charts render cleanly). Until you run `run_all.py`, live metric cells say `[PENDING LIVE RUN]`.
 
-- **Figure 1 (`results/figures/fig1_exp1_coverage_agreement.png`) — Held-Out Threat Coverage, Hand-Checked Invalid Rate & Variance (Q1):** Compares `single_prompt`, `stride_checklist`, and `generator_reviewer` across `N=3` runs against the 17 held-out Trail of Bits Kubernetes findings.
+- **Figure 1 (`results/figures/fig1_exp1_coverage_agreement.png`) — `exp1` Coverage, Invalid Rate & Variance:** Shows how many of the 17 real Kubernetes bugs each setup finds, how consistent it is across 3 runs (Std Dev, Jaccard, Fleiss' κ), and the hand-checked invalid rate.
 
 | Model | LangGraph Setup | Mean Coverage (/17) | Std Dev (Variance) | Pairwise Jaccard | Fleiss' κ | Hand-Checked Invalid Rate (`exp1_extra_threats_hand_audit.csv`) |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
@@ -100,69 +108,61 @@ All workflows run through our unified factory ([llm_factory.py](src/tm_research/
 | `gemini-3.8-flash` / `gemini-4-hydrogen` | `stride_checklist` | `[PENDING LIVE RUN]` | `[PENDING]` | `[PENDING]` | `[PENDING]` | `[PENDING HUMAN AUDIT]` |
 | `gemini-3.8-flash` / `gemini-4-hydrogen` | `generator_reviewer` | `[PENDING LIVE RUN]` | `[PENDING]` | `[PENDING]` | `[PENDING]` | `[PENDING HUMAN AUDIT]` |
 
-- **Figure 2 (`results/figures/fig2_exp2_stpa_vs_stride.png`) — STPA-Sec vs. Component STRIDE on SL5 Facility (Q2):** Quantifies total STRIDE threats vs. 4-step STPA-Sec loss scenarios, paths unique to STPA-Sec, and *"no broken part"* cross-stream interactions.
-- **Figure 3 (`results/figures/fig3_exp3_threagile_f1.png`) — Threagile YAML Extraction F1 (Q3):** Reports Precision/Recall/F1 across `data_assets`, `technical_assets`, `trust_boundaries`, and `communication_links`, plus repair retries and physical-entity leak count (against our verified 3/9/3/9 K8s and 4/7/3/6 SL5 ground truths).
-- **Figure 4 (`results/figures/fig4_exp4_sl5_rand_heatmap.png`) — SL5 (60 Controls + 6 ICD 705) ↔ RAND (38 Vectors) Heatmap & Mapping Error Rate (Q4):** Displays control-to-vector density across the 12 SL5 families × 9 RAND categories, separating deliberate v0.1 long-lead-time scope exclusions from residual gaps, alongside the hand-checked error rate from the 30-row stratified audit CSV (`exp4_*_random_audit_sample.csv`).
-- **Figure 5 (`results/figures/fig5_exp5_bakeoff_pareto.png`) — Attack Trees & 4-Architecture Bake-Off Pareto Curve (Q5):** Plots RAND-38 coverage (%) against total tokens consumed across `single_prompt`, `plan_and_execute`, `generator_critic` (non-destructive `documented | plausible | speculative` labels), and `d_cipher_planner_executors`.
+- **Figure 2 (`results/figures/fig2_exp2_stpa_vs_stride.png`) — `exp2` STPA-Sec vs. STRIDE:** Compares total STRIDE threats vs. STPA-Sec scenarios, attacks unique to STPA-Sec, and *"no broken part"* paths.
+- **Figure 3 (`results/figures/fig3_exp3_threagile_f1.png`) — `exp3` Threagile YAML Extraction:** Reports F1 score on Data Assets, Technical Assets, Trust Boundaries, and Flows against our verified K8s (3/9/3/9) and SL5 (4/7/3/6) ground truths.
+- **Figure 4 (`results/figures/fig4_exp4_sl5_rand_heatmap.png`) — `exp4` SL5 ↔ RAND Coverage & Human Error Rate:** Shows which SL5 families cover which RAND attack categories, lists uncovered gaps, and measures the AI's error rate on your 30-row hand-checked sample (`exp4_*_random_audit_sample.csv`).
+- **Figure 5 (`results/figures/fig5_exp5_bakeoff_pareto.png`) — `exp5` Attack Trees & 4-Setup Bake-Off:** Plots RAND-38 recall (%) against total tokens across `single_prompt`, `plan_and_execute`, `generator_critic`, and `d_cipher_planner_executors`.
 
 ---
 
 ## 4. Discussion, Limitations, and Appendices
 
-### Methodological Assumptions (and What Happens If They Fail)
-1. **TF-IDF / Token Jaccard Equivalence Assumption:** Experiments 1, 2, 3, and 5 use deterministic TF-IDF cosine + token Jaccard matching against reference titles/descriptions. *If an LLM phrases an identical threat with completely non-overlapping terminology*, recall is understated (false negative); *if two distinct threats share generic security buzzwords*, recall is overstated (false positive). Therefore, automated scores must be paired with manual inspection of `exp1_extra_threats_hand_audit.csv` and `exp4_*_random_audit_sample.csv`.
-2. **Held-Out Completeness Assumption:** Scoring against the 17 Trail of Bits Kubernetes findings or RAND's 38 vectors treats those published lists as our evaluation denominator. Valid novel threats discovered outside those lists are *not* errors—they require human labeling (`VALID_NOVEL` vs. `INVALID_HALLUCINATED`) rather than assuming `1 - precision_against_ref` equals hallucination rate.
-3. **Notional Public Facility Assumption:** Experiments 2 and 3 model the public SL5 v0.1.3 architectural specification rather than an operational AI lab's classified/proprietary cluster; real deployment telemetry, vendor firmware specifics, and physical floorplans could alter absolute coverage figures.
-4. **Normalized Cost Equivalence:** Because Google AI Pro OAuth and AI Studio free tiers do not bill per call identically to enterprise Vertex/AI Studio, `UsageTracker` estimates equivalent USD cost using public `MODEL_PRICING_PER_1M` rates for apples-to-apples Bake-Off Pareto comparison.
+### Key Assumptions (and What Happens If They Break)
+1. **Keyword/TF-IDF Matching:** Our automated scorer checks word overlap against ground truth. *If the AI describes a real threat using completely different words*, automated recall looks lower than reality—that's why human inspection of the exported CSVs is essential.
+2. **Ground-Truth Scope:** Scoring against the 17 Kubernetes bugs or 38 RAND vectors treats those lists as the yardstick. Extra threats found by the AI might be *valid new threats* rather than hallucinations—your hand audit separates `VALID_NOVEL` from `INVALID_HALLUCINATED`.
+3. **Public Blueprints Only:** `exp2` and `exp3` use the public SL5 specification, not a private lab's real floorplan or hardware firmware.
+4. **Normalized Cost:** `UsageTracker` uses public `MODEL_PRICING_PER_1M` rates so you can compare agent cost fairly even when running on free tier or Google AI Pro OAuth.
 
 ### Mandatory Limitations and Dual-Use / Ethical Considerations
 
 #### Limitations
-- **Live Run Dependency:** As of this release, all LangGraph workflows, primary datasets, evaluation metrics, plotting code, and report compilers are verified via deterministic offline unit tests, while live Gemini model runs (`exp1`–`exp5`) and human error-rate grading (`exp1_extra_threats_hand_audit.csv`, `exp4_*_random_audit_sample.csv`) remain pending user API/OAuth execution.
-- **Rate-Limit & Quota Constraints:** Free-tier daily request and RPM caps constrain large-`N` variance sweeps unless throttled (`TM_RPM_LIMIT=3`) across sessions.
-- **No Automated Threat-Engine Execution of Threagile Docker:** Experiment 3 validates generated YAML against official `threagile_schema.json` and referential integrity in Python rather than invoking the Go/Docker `threagile` binary directly.
+- **Live Gemini Runs & Human Audits Pending:** All datasets, graphs, tests, and PDF builders are verified offline; live Gemini numbers (`exp1`–`exp5`) and human CSV checks remain to be run with your API key/OAuth login.
+- **Free-Tier Rate Limits:** Free-tier RPM/daily caps require throttling (`TM_RPM_LIMIT=3`) when running multi-run sweeps across both models.
+- **Python Schema Check vs. Threagile Binary:** `exp3` validates generated YAML against `threagile_schema.json` and link integrity in Python rather than running the Go/Docker `threagile` binary.
 
 #### Dual-Use & Ethical Considerations (Why This Pipeline Favors Defenders Over Attackers)
-1. **Strict Defensive Framing & Abstraction Ceiling:** Following the Sprint Ground Rules and *"Keep the tree at the level of detail RAND itself publishes"* (PDF 1, p. 26), system prompts in `exp5_attack_trees_bakeoff.py` and `exp2_stpa_sec_vs_stride.py` explicitly forbid exploit payloads, zero-day discovery scripts, credential-stealing tooling, or actionable facility bypass procedures. Outputs remain strictly at the taxonomic/architectural level already published in RAND RR-A2849-1 and SL5 v0.1.3.
-2. **Asymmetric Defender Advantage:** Auditing **control-to-vector gaps** (`exp4`), exposing **unhandled non-component interactions** before data centres are built (`exp2`), and validating **software-vs-physical modeling boundaries** (`exp3`) directly help security architects close long-lead-time vulnerabilities without providing an attacker any new offensive capability against any specific real-world facility.
-3. **100% Public Primary Data:** Every benchmark artifact originates from open standards and published reports (`standard.sl5.org`, `rand.org/t/RRA2849-1`, `trailofbits/audit-kubernetes`, `threagile.io`).
+1. **High-Level Defensive Abstraction Only:** Following the Sprint rules (*"Keep the tree at the level of detail RAND itself publishes"*), prompts in `exp5` and `exp2` strictly block exploit code, zero-day steps, or physical break-in tactics. Nothing goes beyond high-level defensive categories already published by RAND and SL5.
+2. **Helps Defenders Fix Blind Spots Early:** Finding control gaps (`exp4`), cross-stream control flaws (`exp2`), and diagram mistakes (`exp3`) helps engineers strengthen data centres *before* building them, without targeting any real company or helping attackers.
+3. **100% Public Data:** Every file comes from open standards and published papers (`standard.sl5.org`, `rand.org`, `trailofbits/audit-kubernetes`, `threagile.io`).
 
 ### Required LLM Usage Statement & Prior Work Disclosure
-- **LLM Usage Statement:** AI coding and research assistants (Antigravity / Gemini) were used to design the LangGraph `StateGraph` harnesses, parse public primary PDFs/HTMLs into `data/processed/`, debug compatibility issues (pure-NumPy metrics and `fpdf2` PDF generation), and draft documentation. Every code path was verified via automated `pytest` and `compileall` checks, every primary count was verified directly against `data/processed/`, and no unexecuted empirical LLM numbers were fabricated or claimed.
-- **Prior Work Disclosure (Hackathon PDF p. 31):** All code, datasets, and evaluation harnesses under `d:\Hitesh2\TM` were authored from scratch for this December 2026 Sprint project. If executed during the Dec 4–6, 2026 Sprint weekend, clearly mark this pre-sprint engineering harness as preexisting scaffolding in your submission while highlighting weekend live Gemini runs, human error-rate audits, and empirical findings as your sprint contribution.
+- **LLM Usage Statement:** AI coding assistants were used to help build the LangGraph workflows, parse public primary PDFs/HTMLs into `data/processed/`, debug Windows compatibility issues, and write documentation. All code was verified with automated `pytest` and `compileall` checks, all dataset numbers were verified directly from saved files, and no unrun empirical results were invented.
+- **Prior Work Disclosure (Hackathon PDF p. 31):** All code and datasets in `d:\Hitesh2\TM` were built cleanly for this December 2026 Sprint. When submitting on Dec 4–6, 2026, mark any pre-weekend code scaffolding as preexisting in the README/report while highlighting your weekend Gemini runs, human CSV audits, and final analysis as your sprint work.
 
 ---
 
-## 5. Quickstart (Using Your Google AI Pro Plan / AI Studio)
+## 5. Quickstart (4 Simple Steps to Finish & Submit)
 
-Full setup details and quota guidance are in [docs/GEMINI_SETUP.md](docs/GEMINI_SETUP.md).
+See [docs/GEMINI_SETUP.md](docs/GEMINI_SETUP.md) for extra tips on free-tier and Google AI Pro quotas.
 
-### Step 1: Verify the Local Environment Offline (Zero API Quota Used)
-```powershell
-.\run_pipeline.ps1 -Mode test
-```
-
-### Step 2: Connect Gemini Using Your Google Account (Choose Option A or Option B)
-- **Option A — Google AI Studio Free-Tier `GEMINI_API_KEY` (Recommended for LangGraph Python):**
-  1. Sign into [Google AI Studio](https://aistudio.google.com/apikey) with your Google account and create an API key.
-  2. Copy `.env.example` to `.env` and set `TM_PROVIDER=google_ai_studio` and `GEMINI_API_KEY=...`.
-  3. Run all 5 experiments:
+1. **Test everything offline right now (0 API calls):**
+   ```powershell
+   .\run_pipeline.ps1 -Mode test
+   ```
+2. **Run all 5 experiments with Gemini:**
+   - Copy `.env.example` to `.env`, get a free key from [Google AI Studio](https://aistudio.google.com/apikey), paste it into `GEMINI_API_KEY=...`, and run:
      ```powershell
      .\run_pipeline.ps1 -Mode run -Provider google_ai_studio -Models gemini-3.8-flash,gemini-4-hydrogen -Rpm 3 -NRuns 3
      ```
-- **Option B — Google AI Pro OAuth via `@google/gemini-cli`:**
-  1. Install Node.js LTS + `npm install -g @google/gemini-cli`, run `gemini` once, and choose **Login with Google**.
-  2. Run LangGraph natively over your OAuth pool:
-     ```powershell
-     .\run_pipeline.ps1 -Mode run -Provider gemini_cli -Models gemini-3.8-flash,gemini-4-hydrogen -Rpm 3
-     ```
-
-### Step 3: Complete Human Audits & Compile Submission Package
-1. Grade `results/runs/exp1_extra_threats_hand_audit.csv` (`invalid_rate`) and `results/runs/exp4_*_random_audit_sample.csv` (`mapping_error_rate`)—you can also use `gemini.google.com` Pro web UI as a second-opinion reviewer alongside your own reading.
-2. Build the publication-ready Apart Research report (`.md`, `.docx`, `.html`, `.pdf`):
+   - *(Or with Google AI Pro OAuth via `@google/gemini-cli`: install Node.js + `npm install -g @google/gemini-cli`, run `gemini` once to sign in, then run with `-Provider gemini_cli`.)*
+3. **Do the 2 quick human checks (~20–30 minutes):**
+   - Open `results/runs/exp1_extra_threats_hand_audit.csv` and grade extra threats (`VALID_NOVEL` vs `INVALID_HALLUCINATED`).
+   - Open `results/runs/exp4_*_random_audit_sample.csv` (30 rows) and grade whether each control-to-attack link makes sense.
+4. **Build your final Apart Research PDF:**
    ```powershell
-   .\run_pipeline.ps1 -Mode report -Author "Your Name" -Affiliation "Your Affiliation" -RepoUrl "https://github.com/hitesh091/datacenter-threat-modelling"
+   .\run_pipeline.ps1 -Mode report -Author "Your Name" -Affiliation "Your Org" -RepoUrl "https://github.com/hitesh091/Datacentre-threat-modelling"
    ```
+   Upload [report/Apart_Track2_Submission.pdf](report/Apart_Track2_Submission.pdf) to the Apart Research submission form!
 
 ---
 
@@ -170,43 +170,43 @@ Full setup details and quota guidance are in [docs/GEMINI_SETUP.md](docs/GEMINI_
 
 ```text
 TM/
-├── README.md                              # Research-paper master guide (this file)
+├── README.md                              # Plain-English research guide (this file)
 ├── run_pipeline.ps1                       # One-command PowerShell launcher (test | run | report | all)
 ├── pyproject.toml / requirements.txt      # Dependencies (LangGraph, LangChain, Gemini, NumPy, Matplotlib, fpdf2)
-├── .env.example                           # Config template for AI Studio API key or Gemini CLI OAuth
+├── .env.example                           # Config template (gemini-3.8-flash, gemini-4-hydrogen, RPM=3)
 ├── data/
-│   ├── raw/                               # Verbatim public PDFs, HTMLs, JSONs + fetch_manifest.json
-│   └── processed/                         # Zero-leakage benchmark datasets (60 SL5, 38 RAND, 17 K8s, YAML GT)
+│   ├── raw/                               # Downloaded public specs/schemas + fetch_manifest.json
+│   └── processed/                         # Clean benchmark datasets (60 SL5, 38 RAND, 17 K8s, YAML GT)
 ├── docs/
 │   ├── RESEARCH_GUIDE.md                  # Plain-English answers to all 5 Screenshot questions (Q1–Q5)
-│   ├── GEMINI_SETUP.md                    # Step-by-step Gemini Pro & AI Studio execution guide
-│   └── CODE_WALKTHROUGH.md                # Detailed explanation of every module, state, and edge
+│   ├── GEMINI_SETUP.md                    # Step-by-step Gemini API key & OAuth setup guide
+│   └── CODE_WALKTHROUGH.md                # File-by-file breakdown of every script & LangGraph state
 ├── src/tm_research/
-│   ├── __init__.py                        # Package metadata & module index
-│   ├── schemas.py                         # Typed Pydantic v2 data contracts for Q1–Q5
+│   ├── __init__.py                        # Package index
+│   ├── schemas.py                         # Typed Pydantic output formats for exp1–exp5
 │   ├── agents/
-│   │   ├── __init__.py                    # Agent workflow package index
-│   │   ├── llm_factory.py                 # ChatGoogleGenerativeAI + GeminiCLIChatModel + RateLimiter + UsageTracker
-│   │   ├── exp1_reference_benchmark.py    # Q1: K8s held-out benchmark (3 setups x N runs + audit CSV)
-│   │   ├── exp2_stpa_sec_vs_stride.py     # Q2: 4-step STPA-Sec vs. component STRIDE on SL5 facility
-│   │   ├── exp3_threagile_extractor.py    # Q3: Cyclic Extract -> Validate -> Repair Threagile YAML pipeline
-│   │   ├── exp4_sl5_rand_mapper.py        # Q4: 12-family SL5 + ICD 705 -> RAND 38 mapper & 30-row sampler
-│   │   └── exp5_attack_trees_bakeoff.py   # Q5: Evidence-critic attack trees + 4-architecture Bake-Off
+│   │   ├── __init__.py                    # Agents package index
+│   │   ├── llm_factory.py                 # Gemini API & CLI OAuth wrapper + RPM limiter + cost tracker
+│   │   ├── exp1_reference_benchmark.py    # exp1: Held-out K8s benchmark + repeat-run agreement
+│   │   ├── exp2_stpa_sec_vs_stride.py     # exp2: 4-step STPA-Sec vs. STRIDE on SL5 facility
+│   │   ├── exp3_threagile_extractor.py    # exp3: Docs -> Threagile YAML extract/validate/repair loop
+│   │   ├── exp4_sl5_rand_mapper.py        # exp4: 60 SL5 controls + ICD705 -> 38 RAND vectors
+│   │   └── exp5_attack_trees_bakeoff.py   # exp5: Critic attack trees + 4-architecture Bake-Off
 │   └── eval/
-│       ├── __init__.py                    # Evaluation package index
-│       ├── metrics.py                     # Pure-NumPy TF-IDF/Jaccard matcher, Fleiss' κ, YAML validator, F1
-│       └── plots.py                       # 300 DPI Matplotlib plotters (Figures 1–5)
+│       ├── __init__.py                    # Eval package index
+│       ├── metrics.py                     # Pure-NumPy TF-IDF/Jaccard, Fleiss' κ, YAML validator, F1
+│       └── plots.py                       # 300 DPI Matplotlib charts (Figures 1–5)
 ├── scripts/
-│   ├── fetch_primary_sources.py           # Downloads official public artifacts via certifi TLS
-│   ├── build_datasets.py                  # Parses raw PDFs/HTMLs into data/processed/ without leakage
-│   ├── run_all.py                         # Master CLI runner for exp1..exp5 + usage telemetry + plots
-│   └── build_report.py                    # Apart template compiler (MD/DOCX/HTML/PDF) + checklist validator
+│   ├── fetch_primary_sources.py           # Downloads official public PDFs/HTMLs/schemas
+│   ├── build_datasets.py                  # Builds zero-leakage datasets under data/processed/
+│   ├── run_all.py                         # Master CLI runner for exp1..exp5 + plots
+│   └── build_report.py                    # Apart template compiler (MD/DOCX/HTML/PDF) + validator
 ├── results/
-│   ├── runs/                              # Experiment JSONs, audit CSVs, .mmd trees, usage_telemetry.json
-│   └── figures/                           # Generated 300 DPI PNG charts (fig1..fig5)
-├── report/                                # Compiled Apart Research submission files
+│   ├── runs/                              # JSON outputs, audit CSVs, .mmd trees, usage_telemetry.json
+│   └── figures/                           # Generated PNG plots (fig1..fig5)
+├── report/                                # Compiled Apart Research submission files (PDF/DOCX/MD/HTML)
 └── tests/
-    └── test_tm_pipeline.py                # 5 automated offline tests (corpus, schema, math, graphs, plots)
+    └── test_tm_pipeline.py                # 5 offline pytest checks (datasets, schema, metrics, graphs, plots)
 ```
 
-👉 Read **[docs/CODE_WALKTHROUGH.md](docs/CODE_WALKTHROUGH.md)** for a module-by-module code guide, and check the top docstring of every `.py` file for self-contained overviews, symbols, and baseline findings.
+👉 Check **[docs/CODE_WALKTHROUGH.md](docs/CODE_WALKTHROUGH.md)** or the top docstring of any `.py` file for a quick overview of what each script does.
