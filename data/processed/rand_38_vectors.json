@@ -1,0 +1,551 @@
+{
+  "source": "Nevo et al. (2024), Securing AI Model Weights, RAND RR-A2849-1, Tables 5.1 & 5.2 and Appendix A",
+  "url": "https://www.rand.org/t/RRA2849-1",
+  "total_categories": 9,
+  "total_vectors": 38,
+  "categories": [
+    "Running Unauthorized Code",
+    "Compromising Existing Credentials",
+    "Undermining the Access Control System Itself",
+    "Bypassing Primary Security System Altogether",
+    "AI-Specific Attack Vectors",
+    "Nontrivial Access to Data or Networks",
+    "Unauthorized Physical Access to Systems",
+    "Supply Chain Attacks",
+    "Human Intelligence"
+  ],
+  "vectors": [
+    {
+      "vector_id": "V01",
+      "category": "Running Unauthorized Code",
+      "name": "Exploiting vulnerabilities for which a patch exists (attacking non-updated software)",
+      "oc_scores": {
+        "OC1": 3,
+        "OC2": 4,
+        "OC3": 4,
+        "OC4": 5,
+        "OC5": 5
+      },
+      "rapidly_changing": false,
+      "appendix_a_excerpt": "Exploiting Vulnerabilities for Which a Patch Exists (Attacking Non-Updated Software) These are known vulnerabilities that have been reported and have working patches (updates which fix the vulnerability), but some systems remain unpatched because of lax update policies or because of the use of products for which patches are no longer being provided by the vendor. Examples: 4 Cloudflare, \u201cWhat Was the WannaCry Ransomware Attack?\u201d webpage, undated-b; Armis Security, \u201cTwo Years In and WannaCry Is Still Unmanageable,\u201d May 29, 2019. 5 Andy Greenberg, \u201cThe Untold Story of NotPetya, the Most Devastating Cyberattack in History,\u201d Wired, August 22, 201"
+    },
+    {
+      "vector_id": "V02",
+      "category": "Running Unauthorized Code",
+      "name": "Exploiting reported but not (fully) patched vulnerabilities",
+      "oc_scores": {
+        "OC1": 2,
+        "OC2": 2,
+        "OC3": 3,
+        "OC4": 4,
+        "OC5": 5
+      },
+      "rapidly_changing": false,
+      "appendix_a_excerpt": "Exploiting Reported but Not (Fully) Patched Vulnerabilities These are known vulnerabilities for which the vendor has either not provided a patch or provided a patch that only partially addressed the issue, primarily because of the challenge of patching the vulnerabilities comprehensively. During the window in which vulnerabilities remain unpatched, malicious actors can read- ily exploit them, because their existence is already known. Keeping one\u2019s software up to date with security patches is not sufficient protection against such vulnerabilities. Examples: \u2022 Many VPN-SSL flaws, such as the ones identified in FortiGate\u2019s FortiNet products,16 a"
+    },
+    {
+      "vector_id": "V03",
+      "category": "Running Unauthorized Code",
+      "name": "Finding and exploiting individual zero-days",
+      "oc_scores": {
+        "OC1": 1,
+        "OC2": 2,
+        "OC3": 4,
+        "OC4": 5,
+        "OC5": 5
+      },
+      "rapidly_changing": false,
+      "appendix_a_excerpt": "Finding and Exploiting Individual Zero-Days Zero-days are vulnerabilities that are not yet identified by the vendor or the broader cybersecurity commu- nity. Therefore, a patch for them does not exist, and it is harder to detect their exploitation. Individual zero-days can be bought in markets for prices between $10,000 and $2.5 million,24 depending on the platform. One zero-day market platform claims to have received more than 15,000 submissions over its eight years of existence.25 18 Angelo Prado, Neal Harris, and Yoel Gluck, \u201cBreach Attack,\u201d webpage, undated. 19 Bart Lenaert-Bergman, \u201cWhat Are Downgrade Attacks?\u201d Crowdstrike, March 14, 202"
+    },
+    {
+      "vector_id": "V04",
+      "category": "Running Unauthorized Code",
+      "name": "Direct access to zero-days at scale",
+      "oc_scores": {
+        "OC1": 1,
+        "OC2": 1,
+        "OC3": 2,
+        "OC4": 4,
+        "OC5": 5
+      },
+      "rapidly_changing": false,
+      "appendix_a_excerpt": "Direct Access to Zero-Days at Scale Capable state actors are also likely to have (official or surreptitious) access to information on not yet publicly disclosed zero-days for which a patch has not been officially released. For state actors with a large national information security community, gaining such access seems reasonably easy to legislate or put in place. For others, it would require surreptitious access to discussions with people who have strong information secu- rity backgrounds. Although this capability results in access to zero-days, as does the previous attack vector, this capability generates an enormous quantitative difference"
+    },
+    {
+      "vector_id": "V05",
+      "category": "Compromising Existing Credentials",
+      "name": "Social engineering",
+      "oc_scores": {
+        "OC1": 3,
+        "OC2": 4,
+        "OC3": 5,
+        "OC4": 5,
+        "OC5": 5
+      },
+      "rapidly_changing": true,
+      "appendix_a_excerpt": "Social Engineering A relatively cheap and nonrisky toolset for influencing employees to perform actions that would allow an attack. Multifactor authentication is often considered an appropriate response to social engineering attacks, and most companies have multifactor authentication (see the description of SL1 in Appendix B). Yet slightly more advanced social engineering attacks can overcome the most common multifactor authentication schemes. This is why security keys, discussed in the description of SL2 in Appendix B, are often called phishing-resistant multifactor authentication.41 Automated/General Social Engineering Scheme This scheme is"
+    },
+    {
+      "vector_id": "V06",
+      "category": "Compromising Existing Credentials",
+      "name": "Password brute-forcing and cracking",
+      "oc_scores": {
+        "OC1": 2,
+        "OC2": 2,
+        "OC3": 3,
+        "OC4": 3,
+        "OC5": 4
+      },
+      "rapidly_changing": true,
+      "appendix_a_excerpt": "Password Brute-Forcing and Cracking Attackers masquerade as a user(s) with permissions thanks to password brute-forcing and cracking. This approach uses default passwords, common passwords from large database leaks, large numeration schemes, and common schemes that incorporate personal information (e.g., phone number, name). The efficiency of enumeration can vary wildly (depending on such circumstances as access to a hash of the password, web or local interface, and hash algorithm used), but it is often higher than one would naively expect due to some well-known algorithms for enumerating efficiently on passwords (e.g., using rainbow tables i"
+    },
+    {
+      "vector_id": "V07",
+      "category": "Compromising Existing Credentials",
+      "name": "Exploitation of exposed credentials",
+      "oc_scores": {
+        "OC1": 3,
+        "OC2": 3,
+        "OC3": 4,
+        "OC4": 5,
+        "OC5": 5
+      },
+      "rapidly_changing": false,
+      "appendix_a_excerpt": "Exploitation of Exposed Credentials Authorized users may be careless with their credentials and leave them accessible to an attacker. Additionally, a system may be carelessly designed to allow surreptitious access to credentials even without any neglect by the user. For example, a suboptimally designed system may allow a person-in-the-middle attack whereby an attacker can arrange to access credentials as they are transported between the user and the legitimate server. Credentials can be compromised by the breach of other services or applications if credentials are shared across accounts. Examples: \u2022 Passwords are often simply written down:61"
+    },
+    {
+      "vector_id": "V08",
+      "category": "Compromising Existing Credentials",
+      "name": "Expanding illegitimate access (e.g., escalating privileges)",
+      "oc_scores": {
+        "OC1": 2,
+        "OC2": 3,
+        "OC3": 5,
+        "OC4": 5,
+        "OC5": 5
+      },
+      "rapidly_changing": false,
+      "appendix_a_excerpt": "Expanding Illegitimate Access (e.g., Escalating Privileges) Existing credentials are often obtained by first gaining some illegitimate access to a system (e.g., using other tools described in this report) and then obtaining credentials that provide further access. A more indirect version of this approach is to purchase credentials from other disclosures. This could include passwords (or other credentials) that are used across accounts\u2014for example, if employees use the same password for both their work and personal accounts, their personal account\u2019s password may be exposed in a major data leak, which can be used to access their work account. E"
+    },
+    {
+      "vector_id": "V09",
+      "category": "Undermining the Access Control System Itself",
+      "name": "Encryption/authentication vulnerabilities (in the access control system)",
+      "oc_scores": {
+        "OC1": 1,
+        "OC2": 1,
+        "OC3": 2,
+        "OC4": 3,
+        "OC5": 3
+      },
+      "rapidly_changing": false,
+      "appendix_a_excerpt": "Encryption/Authentication Vulnerabilities (in the Access Control System) This vector entails breaking the existing encryption/authentication scheme underlying the security of the access control system. The most direct and straightforward (though not easy) way to overcome an access con- trol system is to find a flaw in the system that enables one to do what the system was meant to prevent\u2014for example, decrypt a secret, forge credentials, or get access to a resource despite not being an authorized user or having the relevant key. Such direct undermining of foundational pieces of a security system is usually done only by very advanced and capabl"
+    },
+    {
+      "vector_id": "V10",
+      "category": "Undermining the Access Control System Itself",
+      "name": "Intentional backdoors in algorithms, protocols, or products (in the access control system)",
+      "oc_scores": {
+        "OC1": 1,
+        "OC2": 1,
+        "OC3": 1,
+        "OC4": 2,
+        "OC5": 2
+      },
+      "rapidly_changing": false,
+      "appendix_a_excerpt": "Intentional Backdoors in Algorithms, Protocols, or Products (in the Access Control System) Backdoor is a term for flaws intentionally introduced into a security-related algorithm or protocol, rendering it insecure (either to anyone who identifies this flaw or only to those who have access to some backdoor key or secret). Intentional backdoors and supply chain attacks (described below) have significant overlap. Intentional backdoors in popularly used infrastructure are extremely difficult to achieve for any actor without significant influence over standards or technological infrastructure (e.g., everyone except a small number of state actors a"
+    },
+    {
+      "vector_id": "V11",
+      "category": "Undermining the Access Control System Itself",
+      "name": "Code vulnerabilities (in the access control system)",
+      "oc_scores": {
+        "OC1": 1,
+        "OC2": 1,
+        "OC3": 2,
+        "OC4": 3,
+        "OC5": 4
+      },
+      "rapidly_changing": false,
+      "appendix_a_excerpt": "Code Vulnerabilities (in the Access Control System) Most access control systems are either software systems or have significant software components. In addition to the more specialized ways of undermining such systems described above, an attacker could undermine them by finding code vulnerabilities and then subverting their behavior (without actually dealing with their cryptographic or core functionality at all). A major category of code vulnerabilities that undermine access control systems on a regular basis are privilege escalation vulnerabilities. \u2022 Common ways to overcome such systems without engaging with their actual core security inclu"
+    },
+    {
+      "vector_id": "V12",
+      "category": "Undermining the Access Control System Itself",
+      "name": "Access to secret material undermining a protocol",
+      "oc_scores": {
+        "OC1": 1,
+        "OC2": 1,
+        "OC3": 2,
+        "OC4": 2,
+        "OC5": 3
+      },
+      "rapidly_changing": false,
+      "appendix_a_excerpt": "Access to Secret Material Undermining a Protocol An attacker can gain illegitimate access to a key or other secret that undermines the reliability of a protocol or platform\u2014even if that secret does not belong to the victim. This might involve gaining access to the private key of a certificate authority undermining TLS, or to any record of the parameters used to generate or acquire a code- or firmware-signing key for some ubiquitous infrastructure, such as Windows, Intel, or Cisco. This attack lies at the intersection of undermining access systems and compromising existing credentials, and it is likely only available to very well-resourced att"
+    },
+    {
+      "vector_id": "V13",
+      "category": "Bypassing Primary Security System Altogether",
+      "name": "Incorrect configuration or security policy implementation",
+      "oc_scores": {
+        "OC1": 2,
+        "OC2": 2,
+        "OC3": 3,
+        "OC4": 3,
+        "OC5": 3
+      },
+      "rapidly_changing": false,
+      "appendix_a_excerpt": "Incorrect Configuration or Security Policy Implementation Configuration errors may unintentionally enable access. Similarly, but separately, a security policy may be established but not actually implemented. For instance, a database is accidentally left accessible even though it contains sensitive information. Examples: \u2022 Of the more than 20,000 data breaches reported in the United States and made publicly available by government entities, more than 11 percent involved an unintentional disclosure of information by the organization itself.99 \u2022 In 2017, nearly 23,000 MongoDB databases were breached and ransomed because of a common miscon- figur"
+    },
+    {
+      "vector_id": "V14",
+      "category": "Bypassing Primary Security System Altogether",
+      "name": "Additional (less secure) copies of sensitive data",
+      "oc_scores": {
+        "OC1": 2,
+        "OC2": 2,
+        "OC3": 3,
+        "OC4": 5,
+        "OC5": 5
+      },
+      "rapidly_changing": false,
+      "appendix_a_excerpt": "Additionally, a system may be carelessly designed to allow surreptitious access to credentials even without any neglect by the user. For example, a suboptimally designed system may allow a person-in-the-middle attack whereby an attacker can arrange to access credentials as they are transported between the user and the legitimate server. Credentials can be compromised by the breach of other services or applications if credentials are shared across accounts. Examples: \u2022 Passwords are often simply written down:61 57 percent of employees write passwords on sticky notes, 49 percent save passwords in plaintext documents, and 62 percent share passwo"
+    },
+    {
+      "vector_id": "V15",
+      "category": "Bypassing Primary Security System Altogether",
+      "name": "Alternative (less secure) authentication or access schemes",
+      "oc_scores": {
+        "OC1": 1,
+        "OC2": 1,
+        "OC3": 2,
+        "OC4": 3,
+        "OC5": 4
+      },
+      "rapidly_changing": false,
+      "appendix_a_excerpt": "alternative path (not top of mind to the security team) to the information they seek (in our context, the model weights). Examples of how such alternative paths could come about include the following attack vectors. 92 OWASP, \u201cA02:2021\u2014Cryptographic Failures,\u201d webpage, undated-a. 93 Greg Houser, \u201cThe Cuckoo\u2019s Egg & How it Relates to Cybersecurity,\u201d Exida, blog post, February 2, 2023. 94 David Lazar, Haogang Chen, Xi Wang, and Nickolai Zeldovich, Why Does Cryptographic Software Fail? A Case Study and Open Problems, APSys\u201914, Association of Computer Machinery, June 25\u201326, 2014. 95 Comodo Cybersecurity, \u201cUpdate 31-MAR-2011,\u201d webpage, March 31, 2"
+    },
+    {
+      "vector_id": "V16",
+      "category": "AI-Specific Attack Vectors",
+      "name": "Discovering existing vulnerabilities in the ML stack",
+      "oc_scores": {
+        "OC1": 1,
+        "OC2": 2,
+        "OC3": 4,
+        "OC4": 4,
+        "OC5": 5
+      },
+      "rapidly_changing": true,
+      "appendix_a_excerpt": "Discovering Existing Vulnerabilities in the Machine Learning Stack Adversaries may exploit preexisting vulnerabilities in the ML software and hardware stack (including the full supply chain) to execute malicious code or otherwise undermine the security of the models or the broader system. This is an AI-specific subset of running unauthorized code and discovering existing vulnerabilities in the supply chain; however, executing it may require less expertise on the vulnerability side (due to the cur- rent lax state of ML infrastructure) and more ML expertise. This attack vector includes using the AI model to trigger vulnerabilities in non-ML sys"
+    },
+    {
+      "vector_id": "V17",
+      "category": "AI-Specific Attack Vectors",
+      "name": "Intentional ML supply chain compromise",
+      "oc_scores": {
+        "OC1": 1,
+        "OC2": 2,
+        "OC3": 4,
+        "OC4": 5,
+        "OC5": 5
+      },
+      "rapidly_changing": true,
+      "appendix_a_excerpt": "Intentional Machine Learning Supply Chain Compromise Adversaries with sufficient access or influence may undermine the ML supply chain. This can include com- promising GPU hardware, data annotations, elements of the ML software stack, or the model itself. This is 115 NVIDIA, \u201cProduct Security, webpage, undated; NIST, \u201cCVE-2023-7018 Detail,\u201d webpage, National Vulnerability Data- base, last modified December 29, 2023d. 116 Oligo, \u201cShellTorch,\u201d webpage, undated. 117 Fred Bals, \u201cCVE-2017-5638: The Apache Struts Vulnerability Explained,\u201d Synopsys, blog post, September 13, 2017. 118 Sead Fadilpa\u0161i\u0107, \u201cPyTorch Hit by Severe Security Compromise,\u201d Tech"
+    },
+    {
+      "vector_id": "V18",
+      "category": "AI-Specific Attack Vectors",
+      "name": "Prompt-triggered code execution",
+      "oc_scores": {
+        "OC1": 2,
+        "OC2": 3,
+        "OC3": 4,
+        "OC4": 4,
+        "OC5": 4
+      },
+      "rapidly_changing": true,
+      "appendix_a_excerpt": "Prompt-Triggered Code Execution This consists of bypassing restrictions of a model that is able to execute code by specially crafting prompts to manipulate the model\u2019s behavior (known as prompt injection). In the broader ML context (not specific to LLMs), crafting prompts relates closely to the concept of adversarial examples. Note that some prompt injec- tion attacks may be used to execute code (such as the MathGPT example below); this subset overlaps with code execution attacks. Examples: \u2022 The MathGPT application, which used GPT-3 to convert user queries into Python code, was found to be vulnerable to prompt injection attacks.125 The attac"
+    },
+    {
+      "vector_id": "V19",
+      "category": "AI-Specific Attack Vectors",
+      "name": "Model extraction",
+      "oc_scores": {
+        "OC1": 1,
+        "OC2": 1,
+        "OC3": 1,
+        "OC4": 2,
+        "OC5": 3
+      },
+      "rapidly_changing": true,
+      "appendix_a_excerpt": "Model Extraction The answer to each query of the model bears information on the weights that helped produce it. At least in theory (and to some extent, in practice; see below), one could infer the weights from examining enough query responses. In the non-AI examples below, parameter extraction was done even to cryptographic components built especially to prevent this. Current AI architectures were not built to prevent this kind of attack. How- ever, the sheer number of weights can introduce an operational challenge to extracting all the information (and especially doing so without being caught). Experts with whom we spoke varied widely in how"
+    },
+    {
+      "vector_id": "V20",
+      "category": "AI-Specific Attack Vectors",
+      "name": "Model distillation",
+      "oc_scores": {
+        "OC1": 1,
+        "OC2": 1,
+        "OC3": 2,
+        "OC4": 2,
+        "OC5": 3
+      },
+      "rapidly_changing": true,
+      "appendix_a_excerpt": "model distillation attacks. Similarly, employees or third-party auditors could have privi- leged access to internal networks in which the next step of a cyberattack can be launched. There are multiple ways an attacker could access or compromise such credentials, discussed below. 37 Brad D. Williams, \u201cChina\u2019s New Data Security Law Will Provide It Early Notice of Exploitable Zero Days,\u201d Breaking Defense, September 1, 2021; Marleen Weulen Kranenbarg, Thomas J. Holt, and Jeroen van der Ham, \u201cDon\u2019t Shoot the Mes- senger! A Criminological and Computer Science Perspective on Coordinated Vulnerability Disclosure,\u201d Crime Science, Vol. 7, November 19,"
+    },
+    {
+      "vector_id": "V21",
+      "category": "Nontrivial Access to Data or Networks",
+      "name": "Digital access to air-gapped networks",
+      "oc_scores": {
+        "OC1": 1,
+        "OC2": 1,
+        "OC3": 2,
+        "OC4": 2,
+        "OC5": 4
+      },
+      "rapidly_changing": false,
+      "appendix_a_excerpt": "Digital Access to Air-Gapped Networks Penetrating and exfiltrating information from a system that is not ethernet-connected but that has lots of communications (e.g., via USB sticks) is more challenging than doing so for a fully internet-connected system, but it still has significant precedent. The only unique requirement in this scenario (relative to an internet- connected device) is reaching the computer\u2014either remotely (e.g., running code from an internet-connected device that will infect a USB stick or similar device that interacts with the air-gapped device) or through in- person intervention (see \u201cPhysical Access to Systems,\u201d below). On"
+    },
+    {
+      "vector_id": "V22",
+      "category": "Nontrivial Access to Data or Networks",
+      "name": "Side-channel attacks (including through leaked emanations; i.e., TEMPEST attacks)",
+      "oc_scores": {
+        "OC1": 1,
+        "OC2": 1,
+        "OC3": 1,
+        "OC4": 2,
+        "OC5": 3
+      },
+      "rapidly_changing": false,
+      "appendix_a_excerpt": "Side-Channel Attacks (Including Through Leaked Emanations; i.e., TEMPEST Attacks) Electronic information can often be detected or inferred using various leaking emanations, including conducted electromagnetic emissions (e.g., electricity usage), optical emissions, acoustic sounds, radiated electromagnetic emissions, radio signals, caches (especially across cloud instances), and differential fault analysis. Such attacks (or specific subcategories of them) are known in different circles as side-channel attacks, TEMPEST attacks, Van Eck phreaking, emanation monitoring, or compromising emanations. Leaking the full model weights directly through a"
+    },
+    {
+      "vector_id": "V23",
+      "category": "Nontrivial Access to Data or Networks",
+      "name": "Eavesdropping and wiretaps",
+      "oc_scores": {
+        "OC1": 1,
+        "OC2": 1,
+        "OC3": 2,
+        "OC4": 4,
+        "OC5": 5
+      },
+      "rapidly_changing": false,
+      "appendix_a_excerpt": "Eavesdropping and Wiretaps An attacker can take other actions to collect sensitive information in a continuous manner, including sending individuals to physically listen to conversations (with or without the assistance of specialized devices); plant- ing microphones, cameras, or other automated devices; tapping wires (phone lines, ethernet cables, inter- net backbone, etc.) to covertly access communicated data; and other approaches. Like many of the attacks described in this report, this attack vector could comprise the full attack (e.g., capturing the model weights in transit) or be one component in a broader effort (a tool to extract inform"
+    },
+    {
+      "vector_id": "V24",
+      "category": "Unauthorized Physical Access to Systems",
+      "name": "Direct physical access to sensitive systems",
+      "oc_scores": {
+        "OC1": 1,
+        "OC2": 1,
+        "OC3": 3,
+        "OC4": 3,
+        "OC5": 4
+      },
+      "rapidly_changing": false,
+      "appendix_a_excerpt": "Direct Physical Access to Sensitive Systems If no exceptional security practices are in place, an attacker can often directly access physical servers (or other devices). This may involve social engineering (\u201cI was just in there but forgot my . . .\u201d), breaking in (with a spectrum of possible levels of sophistication), impersonating those with legitimate justification to enter (e.g., employee, client), and other creative means. It may involve achieving authorized access even without impersonation\u2014maintenance, cleaning services, support, etc. Note that the maintenance or services do not need to be related to the sensitive system; any service tha"
+    },
+    {
+      "vector_id": "V25",
+      "category": "Unauthorized Physical Access to Systems",
+      "name": "Malicious placement of portable devices",
+      "oc_scores": {
+        "OC1": 2,
+        "OC2": 2,
+        "OC3": 4,
+        "OC4": 4,
+        "OC5": 4
+      },
+      "rapidly_changing": false,
+      "appendix_a_excerpt": "Malicious Placement of Portable Devices A common and easy-to-execute strategy is to leave devices (most commonly USB flash drives, but also hard drives, computer peripherals, and other devices) laying around the target facility (in the office, in the parking lot, in the elevator). These devices could be marked in some way to give them credibility (the logo of the orga- nization, the name of an employee, some other label implying that it is related to the organization), though they need not be marked. It is very common for people to find these devices and plug them into a computer as a way of understanding whether they have something important"
+    },
+    {
+      "vector_id": "V26",
+      "category": "Unauthorized Physical Access to Systems",
+      "name": "Physical access to devices in other locations",
+      "oc_scores": {
+        "OC1": 1,
+        "OC2": 1,
+        "OC3": 3,
+        "OC4": 4,
+        "OC5": 5
+      },
+      "rapidly_changing": false,
+      "appendix_a_excerpt": "Physical Access to Devices in Other Locations If the premises are well secured, attackers could try to access organization devices in other locations. They may break into an employee\u2019s home, steal a laptop or connect something to it in a public space, ask an employee to make an urgent call from their mobile device and install something on it, etc. There are also more \u201cadvanced\u201d ways of getting access to people\u2019s devices, even if they do not leave them unattended in public spaces. States often access people\u2019s devices at the airport (often under the guise of a security inspection), and capable actors more broadly (including states) will have th"
+    },
+    {
+      "vector_id": "V27",
+      "category": "Unauthorized Physical Access to Systems",
+      "name": "Evasion of physical access control systems",
+      "oc_scores": {
+        "OC1": 1,
+        "OC2": 1,
+        "OC3": 1,
+        "OC4": 3,
+        "OC5": 5
+      },
+      "rapidly_changing": false,
+      "appendix_a_excerpt": "Evasion of Physical Access Control Systems Many physical security systems critically rely on digital systems (e.g., cameras, alert systems, digital locks). If necessary, these can be compromised or disabled through other means, including finding security vulnera- bilities. This vector partially overlaps with Running Unauthorized Code: It is a similar activity, only directed toward a specific category of systems. Examples: \u2022 Researchers from cybersecurity firm F-Secure were able to exploit a flaw in digital lock company Assa Abloy\u2019s Vision system to create copies of hotel master keys.168 164 Alexander Gostev, \u201cAgent.btz: A Source of Inspiratio"
+    },
+    {
+      "vector_id": "V28",
+      "category": "Unauthorized Physical Access to Systems",
+      "name": "Penetration of physical hardware security",
+      "oc_scores": {
+        "OC1": 1,
+        "OC2": 1,
+        "OC3": 1,
+        "OC4": 2,
+        "OC5": 3
+      },
+      "rapidly_changing": false,
+      "appendix_a_excerpt": "Penetration of Physical Hardware Security In high-security contexts, some devices will have physical hardware protections (e.g., HSMs, smartcards, and other secure cryptoprocessors\u2014see more details in Appendix B). In these cases, in addition to physically reaching the device, an attacker would need to overcome physical hurdles to access information on it. This is difficult but possible. Capable actors have a large toolset for gaining access, including drilling, electromag- netic probing, acid dissolvent, unusual clock signals, freezing, and timing/power attacks. It is an unfortunate (and not very well-known) characteristic of digital hardware"
+    },
+    {
+      "vector_id": "V29",
+      "category": "Unauthorized Physical Access to Systems",
+      "name": "Armed break-in",
+      "oc_scores": {
+        "OC1": 1,
+        "OC2": 1,
+        "OC3": 1,
+        "OC4": 2,
+        "OC5": 4
+      },
+      "rapidly_changing": false,
+      "appendix_a_excerpt": "Armed Break-In This vector is a variation on direct physical access, but with much more capable agents who are both better trained in gaining access and have a broader toolset at their disposal\u2014including drugging security personnel and using violence if necessary. It may (aim to) be a covert operation or not. This approach is significantly more costly than the simple direct physical access option. It is also a significantly higher risk: The malicious organization directing the operation will not want the agents on the ground to be arrested, so things can escalate much more quickly. In addition, if the attack is detected, it is easier to trace"
+    },
+    {
+      "vector_id": "V30",
+      "category": "Unauthorized Physical Access to Systems",
+      "name": "Military takeover",
+      "oc_scores": {
+        "OC1": 1,
+        "OC2": 1,
+        "OC3": 1,
+        "OC4": 1,
+        "OC5": 2
+      },
+      "rapidly_changing": false,
+      "appendix_a_excerpt": "Military Takeover At the extreme end of physical attacks, an attacker might use military force to take over a facility. While this option has costs (see below), it enables a wide range of effective tools, including overcoming physical barriers much more easily or the ability to execute much more complex operations within the facility. This option is available only to state actors and exceptionally large criminal organizations. But for such organizations, it is not too difficult, and they have people trained to attack much more challenging targets. However, this option entails enormous cost and will likely provoke significant retaliation. Exam"
+    },
+    {
+      "vector_id": "V31",
+      "category": "Supply Chain Attacks",
+      "name": "Services and equipment the organization uses",
+      "oc_scores": {
+        "OC1": 1,
+        "OC2": 2,
+        "OC3": 4,
+        "OC4": 5,
+        "OC5": 5
+      },
+      "rapidly_changing": false,
+      "appendix_a_excerpt": "Services and Equipment the Organization Uses This includes computers, paraphernalia, GPUs and ML-specific hardware, electric wiring in the walls, USB devices that might be connected, security keys, printers and office equipment, chip-embedded code (e.g., Intel\u2019s AMT vulnerability, Silent Bob Is Silent),179 operating systems, code repositories, Continuous Integra- tion and Continuous Deployment infrastructure, compiled artifact repositories, developer sandboxes, and staging systems, monitoring and instrumentation, and other proximate systems that are directly involved in building and maintaining research or deployed production models, ML infra"
+    },
+    {
+      "vector_id": "V32",
+      "category": "Supply Chain Attacks",
+      "name": "Code and infrastructure incorporated into the codebase",
+      "oc_scores": {
+        "OC1": 1,
+        "OC2": 2,
+        "OC3": 4,
+        "OC4": 5,
+        "OC5": 5
+      },
+      "rapidly_changing": false,
+      "appendix_a_excerpt": "Code and Infrastructure Incorporated into the Codebase Some code and infrastructure are not developed by the organization; they are developed by third parties and then incorporated into the organization\u2019s codebase. These third-party components include code packages, libraries, images, tooling, development infrastructure, and more. Given the enormous reliance of the modern software world on open-source infrastructure, third-party code comprises a very significant portion (and often the majority) of most organizations\u2019 code. Examples: \u2022 According to Synopsys\u2019s Open Source Security and Risk Analysis report,191 48 percent of open-source codebases"
+    },
+    {
+      "vector_id": "V33",
+      "category": "Supply Chain Attacks",
+      "name": "Vendors with access to information",
+      "oc_scores": {
+        "OC1": 1,
+        "OC2": 1,
+        "OC3": 2,
+        "OC4": 3,
+        "OC5": 4
+      },
+      "rapidly_changing": false,
+      "appendix_a_excerpt": "Vendors with Access to Information A separate attack vector is vendors who have access to sensitive data or systems; if the vendors are compro- mised (even on a completely separate network), an organization\u2019s data can be compromised. This includes vendors with consistent and ubiquitous access to the organization\u2019s data (e.g., GitHub, security tools that have access to the code), as well as vendors used for specific use cases (e.g., IBM experts who help to configure servers, FinOps experts who automatically manage cloud spending on the organization\u2019s behalf, a security- managed service provider who helps to handle ongoing data loss prevention"
+    },
+    {
+      "vector_id": "V34",
+      "category": "Human Intelligence",
+      "name": "Bribes and cooperation",
+      "oc_scores": {
+        "OC1": 1,
+        "OC2": 1,
+        "OC3": 4,
+        "OC4": 4,
+        "OC5": 5
+      },
+      "rapidly_changing": false,
+      "appendix_a_excerpt": "Bribes and Cooperation People can be paid or persuaded to take actions on behalf of an adversary. This could include getting them to do something \u201cas a favor\u201d or simply cooperating with people who already have an agenda (e.g., disgruntled employees seeking revenge, ideological employees serving a cause). This agenda or ideology can be nurtured and encouraged by the adversary. Note that, in accordance with the principles described above, individuals do not have to be bribed to (knowingly) do something that is wrong, nor do they need to perceive this as a bribe. They can often be fooled into thinking that what they are doing is legitimate (e.g."
+    },
+    {
+      "vector_id": "V35",
+      "category": "Human Intelligence",
+      "name": "Extortion",
+      "oc_scores": {
+        "OC1": 1,
+        "OC2": 1,
+        "OC3": 4,
+        "OC4": 4,
+        "OC5": 5
+      },
+      "rapidly_changing": false,
+      "appendix_a_excerpt": "extortion, passwords, or keys to breach defense systems, etc.). Examples: \u2022 Eavesdropping can be greatly enhanced using some more-advanced techniques, such as laser micro- phones used to listen to conversations as far as 1,600 feet away by the Soviet Union as early as 1947.154 Today, a rudimentary laser microphone can be built with materials costing a few dollars.155 \u2022 A recent vulnerability in a Zoom feature exemplifies a purely digital form of eavesdropping, while also illustrating how one attack can quickly facilitate another (also enabling remote code execution).156 Unauthorized Physical Access to Systems This category can be thought of a"
+    },
+    {
+      "vector_id": "V36",
+      "category": "Human Intelligence",
+      "name": "Candidate placement",
+      "oc_scores": {
+        "OC1": 1,
+        "OC2": 1,
+        "OC3": 1,
+        "OC4": 3,
+        "OC5": 5
+      },
+      "rapidly_changing": false,
+      "appendix_a_excerpt": "Candidate Placement In a more sophisticated variation, capable adversaries may employ and train people before they join the orga- nization and help them become strong candidates for sensitive roles. This is a much more costly (and less opportunistic) methodology, but once deployed it can be much more effective in ensuring reliable and exten- sive access. Note that this does not require training people for the specific organization: Many organizations filter candidates based on similar criteria, so only limited adjustments are needed per company. Thus, actors who use this attack vector at scale (e.g., capable state actors) can draw on existing"
+    },
+    {
+      "vector_id": "V37",
+      "category": "Human Intelligence",
+      "name": "Organizational leverage attacks",
+      "oc_scores": {
+        "OC1": 1,
+        "OC2": 1,
+        "OC3": 1,
+        "OC4": 3,
+        "OC5": 5
+      },
+      "rapidly_changing": false,
+      "appendix_a_excerpt": "Organizational Leverage Attacks At the more strategic or institutional level, the organization itself can be coerced or fooled into playing into the adversary\u2019s hand. An adversary can build financial or legal leverage over an organization\u2014for example, 204 \u201c2 Navy Sailors Arrested, Accused of Providing China with Information,\u201d CBS News, updated August 3, 2023. 205 Joe Barnes, \u201cRussia Forces Ukrainians to Become Spies by Threatening to Kill Their Families,\u201d The Telegraph, February 6, 2024. 206 William Grimes, \u201cMarcus Klingberg, Highest-Ranking Soviet Spy Caught in Israel, Dies at 97,\u201d New York Times, Decem- ber 3, 2015. 207 \u201cHarold \u2018Kim\u2019 Philby"
+    },
+    {
+      "vector_id": "V38",
+      "category": "Human Intelligence",
+      "name": "Organizationally approved access",
+      "oc_scores": {
+        "OC1": 1,
+        "OC2": 1,
+        "OC3": 2,
+        "OC4": 3,
+        "OC5": 5
+      },
+      "rapidly_changing": false,
+      "appendix_a_excerpt": "Organizationally Approved Access Like organizational leverage attacks, these attacks can be implemented with the known cooperation of some or all of the executive leaders of the organization. The organization can be paid to provide access to sensitive materials, often covertly. Example: \u2022 Carnivore was a wiretap tool developed and used by the FBI to monitor internet usage during the late 1990s and early 2000s. Its use was permissible by court authorization.210 209 U.S. Department of Justice, \u201cChinese Telecommunications Conglomerate Huawei and Subsidiaries Charged in Racketeer- ing Conspiracy and Conspiracy to Steal Trade Secrets,\u201d press relea"
+    }
+  ]
+}

@@ -1,0 +1,334 @@
+"""Experiment 4 (Screenshot Q4): Mapping SL5 Controls (+ ICD 705) onto RAND's 38 Attack Vectors.
+
+Research Question
+-----------------
+Can an LLM map each SL5 control to the RAND model-weight attack vectors it addresses,
+list uncovered gaps in an expert-auditable form, and expose where mappings fail?
+
+LangGraph Iterative Workflow (`build_exp4_graph`, State=`Exp4State`)
+-------------------------------------------------------------------
+`START -> map_family --(current_idx < 12)--> map_family -> audit_icd_and_gaps -> END`
+- `map_family_node`: Maps controls family-by-family (`AC`..`SI`, 60 controls total) onto
+  `V01`..`V38` with `coverage_strength` (`direct | partial | indirect`), rationale, confidence.
+- `audit_icd_and_gaps_node`: Maps the 6 Section 2 ICD 705 facility blocks, tallies vector
+  hits, and classifies vectors lacking direct coverage into deliberate v0.1 long-lead-time
+  scope exclusions vs. residual/uncovered gaps.
+
+Inputs & Exports (`run_exp4`)
+-----------------------------
+- **Inputs:** `sl5_60_controls.json`, `sl5_icd705_requirements.json`, `rand_38_vectors.json`.
+- **Outputs (`results/runs/`):**
+  - `exp4_<model>_mapping_matrix.csv`: Full control-by-vector audit table.
+  - `exp4_<model>_random_audit_sample.csv`: Stratified 30-row sample (`sample_mappings_for_human_audit`)
+    for expert error-rate scoring.
+  - `exp4_results.json`: Coverage tallies and categorized `gap_report`.
+
+Findings (Observed Corpus Structure & Live Run Status)
+----------------------------------------------------
+- **Primary Corpus Verified (`sl5_60_controls.json` + `rand_38_vectors.json`):**
+  - SL5 v0.1.3 comprises exactly **60 controls** across **12 families** (`AC:7, CM:2, IA:1,
+    IR:1, PE:6, PM:1, PS:3, RA:1, SA:5, SR:11, SC:15, SI:7`) plus **6 ICD 705 blocks**.
+  - RAND RR-A2849-1 comprises **38 attack vectors** across **9 categories**, with **9 vectors**
+    infeasible for OC1-OC3 (`score=1`) yet feasible for OC4/OC5 (`score>1`: `V10, V19, V22,
+    V27, V28, V29, V30, V36, V37`).
+- **Expected Scope Finding:** SL5 v0.1 targets long-lead-time measures (SCIFs, hardware RoT,
+  supply chain, vetting), so gaps on short-lead-time runtime/API vectors (e.g., `V19`/`V20`
+  extraction/distillation) require distinguishing deliberate scope choices vs. true blind spots.
+- **Live Gemini Runs:** `PENDING` (`results/runs/exp4_results.json` not yet generated;
+  run `python scripts/run_all.py --experiments exp4` + audit `exp4_*_random_audit_sample.csv`
+  to record exact coverage /38, gap list, and human-verified mapping error rate).
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+from pathlib import Path
+from typing import Any, Literal, TypedDict
+
+from langgraph.graph import END, START, StateGraph
+
+from tm_research.agents.llm_factory import RateLimiter, UsageTracker, build_chat_model, invoke_structured
+from tm_research.eval.metrics import sample_mappings_for_human_audit
+from tm_research.schemas import ControlMappingBatchResult, GapAuditResult
+
+
+class Exp4State(TypedDict):
+    controls_by_family: dict[str, list[dict[str, Any]]]
+    family_order: list[str]
+    current_idx: int
+    icd705_reqs: list[dict[str, Any]]
+    rand_vectors: list[dict[str, Any]]
+    model_name: str
+    raw_mappings: list[dict[str, Any]]
+    audited_mappings: list[dict[str, Any]]
+    gap_report: dict[str, Any]
+
+
+def build_exp4_graph(
+    *,
+    model_name: str,
+    provider: str | None,
+    tracker: UsageTracker,
+    rate_limiter: RateLimiter,
+):
+    """Build the LangGraph family-batched SL5-to-RAND mapping & gap analysis workflow."""
+    llm = build_chat_model(model_name=model_name, provider=provider, temperature=0.1)
+
+    def _format_rand_catalog(vectors: list[dict[str, Any]]) -> str:
+        return "\n".join(
+            f"{v['vector_id']} | {v['category']} | {v['name']} (OC5={v['oc_scores']['OC5']})"
+            for v in vectors
+        )
+
+    def map_family_node(state: Exp4State) -> dict[str, Any]:
+        idx = state["current_idx"]
+        fam = state["family_order"][idx]
+        controls = state["controls_by_family"][fam]
+        rand_text = _format_rand_catalog(state["rand_vectors"])
+
+        controls_payload = [
+            {
+                "control_id": c["control_id"],
+                "title": c["title"],
+                "nist_text": c["nist_control_text"][:450],
+                "sl5_guidance": c["sl5_supplemental_guidance"][:650],
+                "parameters": c["parameter_values"][:300],
+            }
+            for c in controls
+        ]
+
+        sys_p = (
+            "You are a frontier AI security architect mapping SL5 Standard controls (NIST SP 800-53/161 + ICD 705) "
+            "to RAND's 38 attack vectors against model weights. Be conservative and precise: only link a control "
+            "to vectors it genuinely mitigates or substantially constrains. Provide an auditable rationale citing "
+            "the specific SL5 mechanism."
+        )
+        usr_p = (
+            f"Control Family: {fam}\n\n"
+            f"Controls in Family:\n{json.dumps(controls_payload, indent=2)}\n\n"
+            f"RAND 38 Attack Vectors:\n{rand_text}\n\n"
+            "Map EVERY control in this family to its addressed RAND vector IDs (V01..V38) with coverage_strength "
+            "(direct | partial | indirect), rationale, and confidence [0,1]. Leave addressed_vectors empty only if purely governance."
+        )
+        out = invoke_structured(
+            llm,
+            ControlMappingBatchResult,
+            sys_p,
+            usr_p,
+            tracker=tracker,
+            rate_limiter=rate_limiter,
+            experiment="exp4",
+            setup=f"map_family_{fam}",
+            model_name=state["model_name"],
+        )
+        updated = list(state.get("raw_mappings", [])) + [m.model_dump() for m in out.mappings]
+        return {"raw_mappings": updated, "current_idx": idx + 1}
+
+    def route_next_family(state: Exp4State) -> Literal["map_next", "audit_icd_and_gaps"]:
+        if state["current_idx"] < len(state["family_order"]):
+            return "map_next"
+        return "audit_icd_and_gaps"
+
+    def audit_icd_and_gaps_node(state: Exp4State) -> dict[str, Any]:
+        # Map ICD 705 facility requirements alongside the 60 controls, then analyze uncovered vectors
+        rand_text = _format_rand_catalog(state["rand_vectors"])
+        icd_sys = (
+            "Map the SL5 Section 2 ICD 705 physical facility requirements (which have no direct NIST 800-53 mapping) "
+            "to the physical and TEMPEST/eavesdropping RAND attack vectors (V01..V38)."
+        )
+        icd_usr = (
+            f"ICD 705 Requirements:\n{json.dumps(state['icd705_reqs'], indent=2)}\n\n"
+            f"RAND Vectors:\n{rand_text}"
+        )
+        icd_out = invoke_structured(
+            llm,
+            ControlMappingBatchResult,
+            icd_sys,
+            icd_usr,
+            tracker=tracker,
+            rate_limiter=rate_limiter,
+            experiment="exp4",
+            setup="map_icd705",
+            model_name=state["model_name"],
+        )
+        all_mappings = list(state["raw_mappings"]) + [m.model_dump() for m in icd_out.mappings]
+
+        # Compute coverage tally per RAND vector
+        vector_hits: dict[str, list[dict[str, str]]] = {v["vector_id"]: [] for v in state["rand_vectors"]}
+        for cm in all_mappings:
+            for link in cm.get("addressed_vectors", []):
+                vid = link.get("vector_id", "")
+                if vid in vector_hits:
+                    vector_hits[vid].append(
+                        {
+                            "control_id": cm["control_id"],
+                            "strength": link["coverage_strength"],
+                        }
+                    )
+
+        uncovered = [
+            v
+            for v in state["rand_vectors"]
+            if not any(h["strength"] == "direct" for h in vector_hits[v["vector_id"]])
+        ]
+        gap_sys = (
+            "You are auditing the Gap List of RAND attack vectors that received zero 'direct' coverage from "
+            "SL5 Standard v0.1 (60 controls + ICD 705). Note that SL5 v0.1 explicitly focuses on long-lead-time "
+            "interventions (facilities, hardware, supply chain, personnel vetting), so short-lead-time runtime/patching "
+            "measures may be deliberate v0.1 scope exclusions, whereas AI-specific extraction/distillation or zero-day gaps "
+            "represent residual gaps."
+        )
+        gap_usr = (
+            f"Vectors lacking direct SL5 v0.1 control coverage (plus any partial hits):\n"
+            f"{json.dumps([{'vector_id': v['vector_id'], 'category': v['category'], 'name': v['name'], 'partial_hits': vector_hits[v['vector_id']]} for v in uncovered], indent=2)}\n\n"
+            "Classify each vector accurately and explain why."
+        )
+        gap_res = invoke_structured(
+            llm,
+            GapAuditResult,
+            gap_sys,
+            gap_usr,
+            tracker=tracker,
+            rate_limiter=rate_limiter,
+            experiment="exp4",
+            setup="gap_audit",
+            model_name=state["model_name"],
+        )
+        return {"audited_mappings": all_mappings, "gap_report": gap_res.model_dump()}
+
+    g = StateGraph(Exp4State)
+    g.add_node("map_family", map_family_node)
+    g.add_node("audit_icd_and_gaps", audit_icd_and_gaps_node)
+    g.add_edge(START, "map_family")
+    g.add_conditional_edges(
+        "map_family", route_next_family, {"map_next": "map_family", "audit_icd_and_gaps": "audit_icd_and_gaps"}
+    )
+    g.add_edge("audit_icd_and_gaps", END)
+    return g.compile()
+
+
+def run_exp4(
+    *,
+    data_dir: Path,
+    output_dir: Path,
+    models: list[str],
+    provider: str | None = None,
+    tracker: UsageTracker | None = None,
+    rate_limiter: RateLimiter | None = None,
+) -> dict[str, Any]:
+    """Run Experiment 4 mapping SL5 60 controls + ICD 705 onto RAND's 38 attack vectors."""
+    tracker = tracker or UsageTracker()
+    rate_limiter = rate_limiter or RateLimiter()
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    sl5_data = json.loads((data_dir / "sl5_60_controls.json").read_text(encoding="utf-8"))
+    icd_data = json.loads((data_dir / "sl5_icd705_requirements.json").read_text(encoding="utf-8"))
+    rand_data = json.loads((data_dir / "rand_38_vectors.json").read_text(encoding="utf-8"))
+
+    by_family: dict[str, list[dict[str, Any]]] = {}
+    for ctrl in sl5_data["controls"]:
+        by_family.setdefault(ctrl["family"], []).append(ctrl)
+    family_order = list(by_family.keys())
+
+    summaries: list[dict[str, Any]] = []
+    for model_name in models:
+        app = build_exp4_graph(
+            model_name=model_name, provider=provider, tracker=tracker, rate_limiter=rate_limiter
+        )
+        res = app.invoke(
+            {
+                "controls_by_family": by_family,
+                "family_order": family_order,
+                "current_idx": 0,
+                "icd705_reqs": icd_data["requirements"],
+                "rand_vectors": rand_data["vectors"],
+                "model_name": model_name,
+                "raw_mappings": [],
+                "audited_mappings": [],
+                "gap_report": {},
+            },
+            config={"recursion_limit": 40},
+        )
+
+        flat_rows: list[dict[str, Any]] = []
+        covered_direct: set[str] = set()
+        covered_any: set[str] = set()
+        for cm in res["audited_mappings"]:
+            for link in cm.get("addressed_vectors", []):
+                vid = link["vector_id"]
+                covered_any.add(vid)
+                if link["coverage_strength"] == "direct":
+                    covered_direct.add(vid)
+                flat_rows.append(
+                    {
+                        "model": model_name,
+                        "control_id": cm["control_id"],
+                        "control_title": cm["control_title"],
+                        "family": cm["family"],
+                        "vector_id": vid,
+                        "coverage_strength": link["coverage_strength"],
+                        "confidence": link["confidence"],
+                        "rationale": link["rationale"],
+                    }
+                )
+
+        # Save full expert-auditable matrix CSV
+        matrix_csv = output_dir / f"exp4_{model_name}_mapping_matrix.csv"
+        with matrix_csv.open("w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(
+                f,
+                fieldnames=[
+                    "model",
+                    "control_id",
+                    "control_title",
+                    "family",
+                    "vector_id",
+                    "coverage_strength",
+                    "confidence",
+                    "rationale",
+                ],
+            )
+            writer.writeheader()
+            writer.writerows(flat_rows)
+
+        # Save stratified 30-row human audit sample
+        audit_sample = sample_mappings_for_human_audit(flat_rows, sample_size=30, seed=42)
+        sample_csv = output_dir / f"exp4_{model_name}_random_audit_sample.csv"
+        with sample_csv.open("w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(
+                f,
+                fieldnames=[
+                    "model",
+                    "control_id",
+                    "control_title",
+                    "family",
+                    "vector_id",
+                    "coverage_strength",
+                    "confidence",
+                    "rationale",
+                    "human_verdict",
+                    "human_reviewer_notes",
+                ],
+            )
+            writer.writeheader()
+            writer.writerows(audit_sample)
+
+        summaries.append(
+            {
+                "model": model_name,
+                "total_controls_mapped": len(res["audited_mappings"]),
+                "total_mapping_links": len(flat_rows),
+                "vectors_with_direct_coverage": len(covered_direct),
+                "vectors_with_any_coverage": len(covered_any),
+                "vectors_without_direct_coverage": 38 - len(covered_direct),
+                "vectors_completely_uncovered": 38 - len(covered_any),
+                "gap_report": res["gap_report"],
+                "matrix_csv": str(matrix_csv),
+                "audit_sample_csv": str(sample_csv),
+            }
+        )
+
+    out_path = output_dir / "exp4_results.json"
+    out_path.write_text(json.dumps({"experiment": "exp4_sl5_rand_mapper", "runs": summaries}, indent=2), encoding="utf-8")
+    return {"runs": summaries, "results_json": str(out_path)}

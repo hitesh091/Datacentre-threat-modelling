@@ -1,0 +1,194 @@
+{
+  "source": "Edwards (2019), Kubernetes Threat Model, Trail of Bits / CNCF Security Audit",
+  "url": "https://github.com/trailofbits/audit-kubernetes",
+  "total_findings": 17,
+  "threats": [
+    {
+      "finding_id": "TOB-K8S-TM01",
+      "number": 1,
+      "title": "Policies may not be applied",
+      "component_scope": "Kubernetes-wide",
+      "severity": "Medium",
+      "difficulty": "Medium",
+      "type": "Configuration",
+      "description": "Kubernetes allows users to define policies, such as NetworkPolicy and PodSecurityPolicy, to restrict sensitive actions of specific components. For example, a NetworkPolicy is a YAML document intended to restrict the communications flow between Pods, in an effort to implement egress and/or ingress filtering. Users may implement such policies so as to enforce communication boundaries within a cluster, and ensure that Pods cannot communicate across sensitivity levels or tenants. However, policies are not always enforced, and may fail silently. Kubernetes does not warn users when policies are applied which may not be enforced without further configuration changes or components. For example, PodSecurityPolicy requires an additional Admissions Controller to be configured for execution, and NetworkPolicy requires a Container Networking Interface (CNI) that can actually process and accept policies as configuration. Neither object will warn the user that the policy has not been applied, leading to a false sense of security.",
+      "recommendation": "Short term, clearly document all locations within a Kubernetes cluster that may accept a policy or configuration that is not applied. This will impact at least kube-apiserver and CNI. Long term, alert users to situations wherein policies may not be applied. Wherever possible, do not apply configurations, such as Pod specifications, when security-related policies cannot be applied. This will directly alert users to situations that fail to apply security controls they expect, and allow them to take the appropriate configuration action as needed to apply the desired control."
+    },
+    {
+      "finding_id": "TOB-K8S-TM02",
+      "number": 2,
+      "title": "Insecure TLS by default",
+      "component_scope": "Kubernetes-wide",
+      "severity": "Medium",
+      "difficulty": "Medium",
+      "type": "Cryptography",
+      "description": "Kubernetes allows components to communicate via Transport Layer Security (TLS), with kube-apiserver serving as the root Certificate Authority (CA) for multiple Public Key Infrastructures (PKIs) within a cluster. However, multiple components within the system do not use secure TLS configurations and instead disable certificate verification and use self-signed certificates. Attackers may utilize these insecure defaults to man-in-the-middle (MITM) connections between cluster components, without the knowledge of either cluster components or administrators.",
+      "recommendation": "Short term, change the default for kubelet to use verified TLS for all communications, as opposed to the default use of self-signed certificates. Long term, ensure that all components within the cluster use kube-apiserver-generated certificates, and verify all connections between components. This will ensure that all data shared throughout the cluster is shared only with intended parties, and connections will fail should any MITM be detected."
+    },
+    {
+      "finding_id": "TOB-K8S-TM03",
+      "number": 3,
+      "title": "Most components accept inbound HTTP",
+      "component_scope": "Kubernetes-wide",
+      "severity": "Medium",
+      "difficulty": "Medium",
+      "type": "Cryptography",
+      "description": "Many components in Kubernetes may have changes in state, health, or general status information that should be reported. In order to handle this, Kubernetes uses HTTP as a universal mechanism for data collection: components serve standard HTTP routes which serve data in standard formats consumable by kube-apiserver. However, sensitive information is also presented by at least one component (kubelet), and all others present information over unencrypted, unauthenticated interfaces. An Internal Attacker with sufficient position could sniff traffic or more easily man-in-the-middle requests between components.",
+      "recommendation": "Short term, move all components to HTTPS, and disable HTTP unless specifically requested by cluster administrators. Long term, do not leak sensitive information without delegated authentication from kube-apiserver. This would include Pod specs and even certain types of statistics, such as number of Pods running on a given node. Minimizing the information given out to unauthenticated requests can reduce information available to attackers for lateral movement."
+    },
+    {
+      "finding_id": "TOB-K8S-TM04",
+      "number": 4,
+      "title": "Most components do not enforce outbound HTTPS",
+      "component_scope": "Kubernetes-wide",
+      "severity": "Medium",
+      "difficulty": "Medium",
+      "type": "Networking",
+      "description": "Kubernetes interacts with external resources such as Webhooks and container repositories for multiple resource types. Components such as kubectl, kube-apiserver, and the Container Runtime fetch resources all have reasonable use cases to request data from external resources. However, no component requires secured connections for external resources; an attacker with sufficient position could man-in-the-middle these connections and change the response, or issue requests to third-party websites which are not under the control of the organization.",
+      "recommendation": "Short term, enforce the use of HTTPS throughout the lifecycle of a retrieval request, and ensure that no resources, regardless of source, are fetched from insecure communications channels. Long term, design egress controls that can be applied to components such as Container Runtime and kube-apiserver, to ensure that these resources communicate with external resources intended by administrators. This should include validation of remote URLs, hosts, and other metadata, to ensure that cluster users can only access intended resources."
+    },
+    {
+      "finding_id": "TOB-K8S-TM05",
+      "number": 5,
+      "title": "Credentials exposed in environment variables and command-line arguments",
+      "component_scope": "Kubernetes-wide",
+      "severity": "Low",
+      "difficulty": "High",
+      "type": "Data Exposure",
+      "description": "Kubernetes uses credentials and secrets throughout the cluster. These may be simple bootstrap credentials for components such as Container Runtime, or more complex tokens passed in via environment variables. Regardless, credentials are exposed to a wider audience than intended when supplied to components in this fashion: Internal Attackers with Host position or Malicious Internal Users may have position sufficient to see command line arguments (such as via \u200bps\u200b or \u200btop\u200b) or environment variables. Additionally, secrets passed as command-line arguments are much more likely to end up in world-readable system logs on the host, aggregated logs for the organization and sent to third party log service providers. This would allow an attacker with sufficient position to parlay their access to a Host into wider cluster access.",
+      "recommendation": "Short term, document all the ways that items are passed via command-line arguments and environment variables, so that end users understand their exposure. This should include Inter-Process Communication (IPC) mechanisms that spawn new processes, such as kubelet interacting with Container Runtime. Long term, move away from exposing sensitive credentials via mechanisms that may be revealed to unintended third parties."
+    },
+    {
+      "finding_id": "TOB-K8S-TM06",
+      "number": 6,
+      "title": "Names of secrets are leaked in logs",
+      "component_scope": "Kubernetes-wide",
+      "severity": "Low",
+      "difficulty": "High",
+      "type": "Logging",
+      "description": "Kubernetes includes logging throughout components. However, multiple components log the names of secrets provided to them. An attacker with access to cluster logs, an Internal Attacker with access to host logs, or a Malicious Internal User with access to aggregated logs in a Security Information and Event Management (SIEM), could see the names of secrets within a cluster, which could themselves be sensitive, depending on the user and application. Furthermore, anywhere that command line arguments are logged may include secrets or names of secrets, depending upon the component.",
+      "recommendation": "Short term, document all the ways in which data may be leaked within the cluster\u2019s logs, so that users are at least aware of these locations and may filter manually. Long term, implement filtering akin to logging filters in Java frameworks, \u200bsuch as Simple Logging Faces For Java (SLF4J)\u200b. This will allow users to apply custom filters that can filter logs in ways that the Kubernetes team cannot anticipate, without interrupting the normal operation of logging within the cluster. kube-apiserver findings kube-apiserver is the heart of the cluster: it provides the final say on the cluster\u2019s state, and all updates are coordinated through watching for new resources and updating them directly. It works by providing a central ReST server that all other components within the system access via HTTPS. These requests are authenticated by various Authenticators (components run within the kube-apiserver to authenticate requests), authorized by Authorizers, and processed by other elements, such as Adm"
+    },
+    {
+      "finding_id": "TOB-K8S-TM07",
+      "number": 5,
+      "title": "The node's \u200bkubelet\u200b then updates the running Pod list on the kube-apiserver. 7. No non-repudiation or audit of user actions by default",
+      "component_scope": "Kubernetes-wide",
+      "severity": "Medium",
+      "difficulty": "Low",
+      "type": "Audit and Logging",
+      "description": "The kube-apiserver is the heart of the cluster: all transactions must pass through its handlers and be served again to other cluster components. In this way, kube-apiserver ensures consistent cluster state across all components: creation, modification, and deletion are all co\u00f6rdinated via this central service. However, kube-apiserver does not keep a log of users\u2019 actions without debug mode being enabled, meaning that reconstructing an attacker\u2019s path through the cluster is extremely difficult.",
+      "recommendation": "Short term, document that secondary logging mechanisms must be used in cases that need strong non-repudiation and audit controls. This will ensure that at least users who require this functionality will not be surprised that it is missing. Long term, add logging sufficient to track a user\u2019s action across the cluster. This could be as simple as tracking events solely within kube-apiserver, or could co\u00f6rdinate across the cluster as a whole. We recommend that at least all authenticated events, including delegated authentication from kubelet, should be logged and retrievable from a central location within the cluster. This will allow incident responders to audit from a central location a user\u2019s action within the cluster."
+    },
+    {
+      "finding_id": "TOB-K8S-TM08",
+      "number": 8,
+      "title": "Secrets not encrypted at rest by default",
+      "component_scope": "kube-apiserver",
+      "severity": "Low",
+      "difficulty": "High",
+      "type": "Cryptography",
+      "description": "Kubernetes allows users to define secrets, which can be anything from authentication credentials to application configuration options. While secrets are only rarely exposed outside of etcd (such as to kubelets or to the Container Runtime), they are not by default encrypted at rest. An attacker with access to etcd data files, such as via a backup, will have full access to secrets in an unencrypted state. Furthermore, the --encryption-provider-config \u200baccepts an \u200bidentity\u200b provider (the default), which does not actually encrypt data, but rather simply returns the secret unencrypted. Users may misconfigure the ordering of providers, and accidentally send unencrypted data to etcd or other storage locations.",
+      "recommendation": "Short term, document ideal configurations for various levels of security, and provide standard configurations for users. Long term, move towards some reasonable default for users besides the identity provider, and warn users when the identity provider is used either as a standalone or within a chain of providers. This will ensure that users cannot accidentally include the identity provider."
+    },
+    {
+      "finding_id": "TOB-K8S-TM09",
+      "number": 9,
+      "title": "Write-Ahead Log does not use signatures for integrity checking",
+      "component_scope": "etcd / kube-scheduler",
+      "severity": "Very Low",
+      "difficulty": "High",
+      "type": "Data Validation",
+      "description": "etcd is a high-performance key-value store used to reify all state data within a Kubernetes cluster. As part of this design, it uses a Write-Ahead Log (WAL) file, which is meant to serve as an atomic commit file for changes; should etcd fail before the changes are written to the main database, they can be reconstructed from the WAL file. However, the WAL file does not use cryptographic signatures to ensure validity of data. An attacker with access to the WAL file may tamper with the file without leaving a trace. Furthermore, copying over a noisy or lossy connection could result in data corruption that cannot be detected until a later point in time.",
+      "recommendation": "Short term, experiment with modes of adding cryptographically secure validation to the WAL file generation. This could be as simple as hashing each entry prior to committing to the WAL, or using something akin to \u200bLinked Timestamping\u200b, wherein each entry is hashed with the contents of the current entry and the hash of the previous entry. Furthermore, keyed hashes could be used to ensure that a specific etcd node has created and validated data. Then, when the WAL file is committed to both the data and snapshot files, the sum toto of the entries contained within the WAL file may also be hashed. Balancing entry hashing for the faster WAL files versus total file hashing for snapshots and beyond will be key to maintaining relative performance whilst also ensuring valid data. Long term, any added validation must be tested with larger datasets in normal clusters, to ensure that etcd maintains performance, even with the added validation and security. We recommend a gradual approach of adding v"
+    },
+    {
+      "finding_id": "TOB-K8S-TM10",
+      "number": 10,
+      "title": "Mutual TLS is not the default",
+      "component_scope": "etcd / kube-scheduler",
+      "severity": "Very Low",
+      "difficulty": "High",
+      "type": "Authentication",
+      "description": "etcd is the holder of cluster state within Kubernetes: additions, changes, and updates are eventually stored in its data repositories. As such, authenticating who is communicating with etcd is an important task, and while etcd supports mutual (or client-side) TLS, it is not the default. An attacker who had transited network boundaries could interact with etcd without further impedance.",
+      "recommendation": "Short term, fully document how two-way TLS may be fully enabled within etcd. \u200bThe current documentation provides a simple example\u200b, but more automated or robust examples would be helpful to users. Long term, support mutual TLS by default, and do not allow communications with etcd that are unauthenticated by client TLS certificates. Furthermore, do not use Basic or Digest Authentication for this process, as these are outdated and insecure. kube-scheduler findings kube-scheduler is tasked with matching Pods to hosts that can execute their workloads. This is a surprisingly complex task, as the match is based upon a variety of criteria, including the Pod\u2019s own specification of what it needs to execute its work. In order to do this, kube-scheduler operates like most other components within the cluster: it polls kube-apiserver for new Pods and any host changes reported by the various kubelets within the system, and attempts to match new Pods to free or more free kubelets, which then go about"
+    },
+    {
+      "finding_id": "TOB-K8S-TM11",
+      "number": 11,
+      "title": "Anti-affinity scheduling can be used to claim disproportionate resources",
+      "component_scope": "etcd / kube-scheduler",
+      "severity": "Low",
+      "difficulty": "High",
+      "type": "Denial of Service",
+      "description": "Kubernetes allows users to specify various mechanisms for Pods. This can be as simple as assigning Pods to a specific node or a complex dance of determining various aspects of nodes and Pods. Users may also specify which Pods cannot be scheduled together, allowing a Malicious Internal User to specify that no other Pods be scheduled on the same host, effectively commoditizing a node to the attacker\u2019s workload alone.",
+      "recommendation": "Short term, document that features such as anti-affinity may be used in ways that cause host unavailability across the cluster. Long term, add tooling and processes to aid administrators in reviewing the state of clusters. This will support administrators as well as incident responders to discover and respond to resource-exhaustion events such as this. Furthermore, consider preventing users from selecting which scheduler they can use. Reserve that as an administrative function. This will allow administrators to handle scheduling in a safe way, and prevent attackers from specifying which scheduler should be used."
+    },
+    {
+      "finding_id": "TOB-K8S-TM12",
+      "number": 12,
+      "title": "No back-off process for scheduling",
+      "component_scope": "etcd / kube-scheduler",
+      "severity": "Informational",
+      "difficulty": "Undetermined",
+      "type": "Denial of Service",
+      "description": "Scheduling a Pod within Kubernetes is an intricate dance of state co\u00f6rdination across multiple components; kube-scheduler may interact with kubelet, the Replica Set Controller, and other processes within the system. However, there is no back-off process when kube-scheduler determines that a kubelet is the appropriate host for a Pod, but the kubelet itself rejects scheduling the Pod. This may create a tight-loop wherein kube-scheduler, the Replica Set Controller, and kubelet cause a contention wherein kube-scheduler continuously schedules a Pod that kubelet rejects.",
+      "recommendation": "Short term, document that this issue exists, and note that developers may be able to accidentally or maliciously introduce a tight-loop within a cluster via this feedback failure loop. Long term, implement a back-off process for kube-scheduler and support graceful node failure. This may go so far as to include a \u201cdecay list\u201d of nodes which are continuously failing to schedule Pods. Such a list can be used for further scheduling decisions within kube-scheduler. KCM and CCM findings kube-controller-manager (KCM) and cloud-controller-manager (CCM) are two core components of Kubernetes\u2019 interaction with the underlying platform. Like other controllers, such as the Replica Set Controller, KCM and CCM attempt to move the state of the cluster towards the desired state. CCM itself is a reference implementation, meant to separate out cloud-specific controller code from other controller code. In this way, it will allow administrators running on one cloud provider to exclude code meant for another"
+    },
+    {
+      "finding_id": "TOB-K8S-TM13",
+      "number": 13,
+      "title": "Separate out controllers based on principle of least authority",
+      "component_scope": "kube-controller-manager & cloud-controller-manager",
+      "severity": "Low",
+      "difficulty": "High",
+      "type": "Access Control",
+      "description": "KCM and CCM run several different controllers in a \u201ccontrol loop,\u201d or an infinite loop of feedback. KCM and CCM are packaged as single binaries, with multiple controllers packaged as Go-level modules within the source code used to build the binary. These controllers impact a wide range of items across the cluster, but are generally low-privileged and unable to impact much outside of the narrow slices of policy for which they are defined. However, some of these controllers are highly privileged (such as the Service Account Controller) and can access their own permissions. If an attacker or malicious controller were able to call these functions, they could escalate privileges across the cluster, potentially to administrative-level access.",
+      "recommendation": "Short term, plan ways that privileged controllers may be separated from unprivileged ones, and test if this is feasible within the context of both KCM and CCM. Long term, separate out privileged controllers into their own binary or binaries. Controller managers should not mix levels of privilege, as attackers or even just simple coding mistakes can lead to privilege escalation. kubelet findings kubelet is the central orchestrator for Pods within the Kubernetes system. It runs Pods by watching for podspecs that have been allocated to its host (by kube-scheduler), and passes the podspec to the Container Runtime for execution. Aside from this, kubelet also handles reporting the health status of Pods and containers to kube-apiserver, monitoring Pods themselves for failure, working with the Container Runtime to deschedule Pods when so requested, and reporting host status to kube-apiserver (for use by kube-scheduler). Like kube-proxy, kubelet runs on the individual hosts, but with a differen"
+    },
+    {
+      "finding_id": "TOB-K8S-TM14",
+      "number": 14,
+      "title": "kubelet hosts unauthenticated ports that leak pod spec information",
+      "component_scope": "kubelet",
+      "severity": "Medium",
+      "difficulty": "Medium",
+      "type": "Information Disclosure",
+      "description": "kubelet, like most components within the Kubernetes system, uses HTTP ports for various tasks such as reporting or task execution. Specific to kubelet, there are three main ports: \u25cf 10250, an authenticated HTTPS server, with authentication provided by delegated authentication from the kube-apiserver, used for task execution and kubelet update. \u25cf 10255, an unauthenticated HTTP server used for status information and health information, but also includes Pod spec information. \u25cf 10248, an unauthenticated HTTP server used for health information.",
+      "recommendation": "Short term, document the leakage of Pod spec information, and plan ways to remove it. Per the RRA discussions, the kubelet team is already planning on removing port 10255, which is mainly in place for cAdvisor, which is deprecated. In more recent versions of Kubernetes than this work focused on, port 10255 is configured off by default, but can be activated either by installers/distributions or cluster administrators. Long term, remove the deprecated ports, and minimize the attack surface available to an Internal Attacker. This should also include changing port 10250 to a fully bootstrapped TLS certificate by default. In this way, kubelet will present as strong a face as possible to internal attackers."
+    },
+    {
+      "finding_id": "TOB-K8S-TM15",
+      "number": 15,
+      "title": "Bootstrap certificate is long-lived and not removed by default",
+      "component_scope": "kubelet",
+      "severity": "Low",
+      "difficulty": "High",
+      "type": "Configuration",
+      "description": "Kubernetes can bootstrap certain components, such as kubelet, from certificates by default. These certificates provide a mechanism for components to request enough access of kube-apiserver so as to generate a Certificate Signing Request (CSR) and produce a signed certificate that the component may use for at least client authentication. However, the certificate is long-lived, without a Time to Live (TTL), and is not removed by default.",
+      "recommendation": "Short term, document that the certificate is long-lived, and must be removed by manual processes. Long term, issue bootstrapping certificates with an explicit-but-reasonable TTL, such as one week. This should provide administrators plenty of time to bootstrap a cluster, but remove the risk of a stolen bootstrapping certificate from further impacting the cluster. Additionally, if certificate revocation is added to the cluster, bootstrap certificates may be revoked once the CSR has been received."
+    },
+    {
+      "finding_id": "TOB-K8S-TM16",
+      "number": 16,
+      "title": "Race condition in Pod IP reuse",
+      "component_scope": "kube-proxy",
+      "severity": "Low",
+      "difficulty": "High",
+      "type": "Timing",
+      "description": "kube-proxy co\u00f6rdinates with Pods, kubelet, and other components to \u201cstring the wire,\u201d so to speak, of communications within a cluster. This includes Pod IPs, which generally have a larger allocation than there are Pods within a cluster by a factor of two. However, if an attacker were able to cause a churn in Pod IPs, they could potentially win a race condition, and trick kube-proxy into forwarding traffic to a Pod controlled by the attacker, rather than the Pod expected by the cluster.",
+      "recommendation": "Short term, document the issue, so that users may be aware of a possible race condition. Long term, determine a method for a back-off process within kube-proxy, and ways of ensuring that tight loops cannot allow attackers to win race conditions. It is possible that the best arbiter of routing truth may be kube-apiserver, however, this would require larger architectural changes to the system as a whole. An achievable goal would be to simply back off assignments when tight-loop Pod IP churn is noticed, and allow the normal network process to reach equilibrium prior to further assignments. Container Runtime findings The last-but-not-least component that the team reviewed was the Container Runtime. Container Runtime is technically an interface, like Container Networking, meant to support multiple Linux container runtime systems (e.g. Docker) with a single API. Container Runtime itself does not execute a container until instructed to do so by kubelet, as shown in the process below: 1. Conta"
+    },
+    {
+      "finding_id": "TOB-K8S-TM17",
+      "number": 17,
+      "title": "Search space for single-use token is too small",
+      "component_scope": "Container Runtime",
+      "severity": "Low",
+      "difficulty": "High",
+      "type": "Cryptography",
+      "description": "Container Runtime co\u00f6rdinates with kubelet via two mechanisms: a TCP/IP web server, and a gRPC server running via Unix Domain Sockets. The gRPC request is authenticated via a single-use token issued to kubelet in response to a scheduling request. However, the token is small, being only eight characters long, meaning an attacker could feasibly generate many valid tokens in a short amount of time.",
+      "recommendation": "Utilize a standard, cryptographically secure token such as a UUIDv4. This will ensure that the search space is too large for practical searches, and utilize standard, well understood token-generation practices."
+    }
+  ]
+}

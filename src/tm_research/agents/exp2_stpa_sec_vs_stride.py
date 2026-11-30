@@ -1,0 +1,330 @@
+"""Experiment 2 (Screenshot Q2): STPA-Sec vs. STRIDE on a Notional SL5 Frontier AI Facility.
+
+Research Question
+-----------------
+Can an LLM execute STPA-Sec on a notional frontier AI facility, and does it discover
+attack paths (especially "no broken part" interaction flaws) that STRIDE misses?
+
+LangGraph Workflows
+-------------------
+1. `build_stpa_sec_graph()` (State=`STPASecState`, 4-stage Young & Leveson 2014 pipeline):
+   - `step1_losses_hazards`: Losses + System-Level Hazards & Security Constraints
+   - `step2_control_structure`: Hierarchical Control Loops across all 5 SL5 security streams
+   - `step3_ucas`: Unsafe Control Actions across all 4 guidewords (*Not Providing*,
+     *Providing Causes Hazard*, *Wrong Timing or Order*, *Stopped Too Soon / Applied Too Long*)
+   - `step4_loss_scenarios`: Causal attack paths flagging `non_component_failure_interaction`
+2. `build_stride_facility_graph()` (State=`StrideFacilityState`):
+   - `START -> stride_analyze -> END` (component-focused STRIDE baseline)
+
+Inputs, Evaluation & Outputs (`run_exp2`)
+-----------------------------------------
+- **Input:** `data/processed/sl5_notional_facility.md`.
+- **Comparison:** Matches STPA-Sec scenarios against STRIDE threats via
+  `match_predictions_to_reference()` to quantify `unique_vs_stride_count` and
+  `no_broken_part_scenarios`.
+- **Output:** `results/runs/exp2_results.json`.
+
+Findings (Observed System Baseline & Live Run Status)
+---------------------------------------------------
+- **Primary Facility Spec Verified (`data/processed/sl5_notional_facility.md`):**
+  Encodes all 5 SL5 security streams (Network, Physical, Machine, Personnel, Supply Chain)
+  plus 6 ICD 705 blocks (`ICD705-SID`, `ZONES`, `CONST`, `TEMPEST`, `IDS`, `PDS`),
+  explicitly highlighting cross-stream composition attacks (combining individually
+  authorized actions to exfiltrate data) and air-gap/bandwidth-guard bypass paths.
+- **Methodological Baseline:** Mirrors Thomas et al. (2012) & Young & Leveson (2014),
+  where STPA-Sec surfaces timing, feedback-spoofing, and "no broken part" interaction
+  paths missed by component-centric STRIDE (see also Qi et al., 2025 on LLM STPA caveats).
+- **Live Gemini Runs:** `PENDING` (`results/runs/exp2_results.json` not yet generated;
+  run `python scripts/run_all.py --experiments exp2` to record observed STRIDE vs.
+  STPA-Sec scenario counts, unique discovery %, and no-broken-part interactions).
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, TypedDict
+
+from langgraph.graph import END, START, StateGraph
+from pydantic import BaseModel, Field
+
+from tm_research.agents.llm_factory import RateLimiter, UsageTracker, build_chat_model, invoke_structured
+from tm_research.eval.metrics import match_predictions_to_reference
+from tm_research.schemas import (
+    ControlLoopLink,
+    STPAHazard,
+    STPALoss,
+    STPALossScenario,
+    STPASecOutput,
+    ThreatModelReport,
+    UnsafeControlAction,
+)
+
+
+class _Step1Out(BaseModel):
+    losses: list[STPALoss]
+    hazards: list[STPAHazard]
+
+
+class _Step2Out(BaseModel):
+    control_structure: list[ControlLoopLink]
+
+
+class _Step3Out(BaseModel):
+    ucas: list[UnsafeControlAction]
+
+
+class _Step4Out(BaseModel):
+    loss_scenarios: list[STPALossScenario]
+
+
+class STPASecState(TypedDict):
+    facility_doc: str
+    model_name: str
+    losses: list[dict[str, Any]]
+    hazards: list[dict[str, Any]]
+    control_structure: list[dict[str, Any]]
+    ucas: list[dict[str, Any]]
+    loss_scenarios: list[dict[str, Any]]
+
+
+def build_stpa_sec_graph(
+    *,
+    model_name: str,
+    provider: str | None,
+    tracker: UsageTracker,
+    rate_limiter: RateLimiter,
+):
+    """Build the 4-stage Young & Leveson (2014) STPA-Sec LangGraph workflow."""
+    llm = build_chat_model(model_name=model_name, provider=provider, temperature=0.2)
+
+    def step1_losses_hazards(state: STPASecState) -> dict[str, Any]:
+        sys_p = (
+            "You are performing STPA-Sec Step 1 (Young & Leveson, 2014) on a frontier AI facility. "
+            "Define unacceptable Losses (model weight theft, weight tampering, key compromise, availability sabotage) "
+            "and System-Level Hazards + Security Constraints."
+        )
+        usr_p = f"Facility Specification:\n{state['facility_doc'][:14000]}\n\nDefine 4-6 Losses and 6-8 Hazards with Security Constraints."
+        out = invoke_structured(
+            llm,
+            _Step1Out,
+            sys_p,
+            usr_p,
+            tracker=tracker,
+            rate_limiter=rate_limiter,
+            experiment="exp2",
+            setup="stpa_sec",
+            model_name=state["model_name"],
+        )
+        return {
+            "losses": [x.model_dump() for x in out.losses],
+            "hazards": [x.model_dump() for x in out.hazards],
+        }
+
+    def step2_control_structure(state: STPASecState) -> dict[str, Any]:
+        sys_p = (
+            "You are performing STPA-Sec Step 2: Build the hierarchical Control Structure across all five SL5 security streams "
+            "(Network, Physical, Machine, Personnel, Supply Chain). Identify Controllers, Controlled Processes, Control Actions, and Feedback signals."
+        )
+        usr_p = (
+            f"Losses & Hazards:\n{json.dumps({'losses': state['losses'], 'hazards': state['hazards']}, indent=2)}\n\n"
+            f"Facility Specification:\n{state['facility_doc'][:12000]}\n\n"
+            "Produce 8-12 control loop links spanning all 5 streams plus cross-stream interactions (e.g., two-person rule, bandwidth guard, accelerator attestation, media transfer)."
+        )
+        out = invoke_structured(
+            llm,
+            _Step2Out,
+            sys_p,
+            usr_p,
+            tracker=tracker,
+            rate_limiter=rate_limiter,
+            experiment="exp2",
+            setup="stpa_sec",
+            model_name=state["model_name"],
+        )
+        return {"control_structure": [x.model_dump() for x in out.control_structure]}
+
+    def step3_ucas(state: STPASecState) -> dict[str, Any]:
+        sys_p = (
+            "You are performing STPA-Sec Step 3: Identify Unsafe/Insecure Control Actions (UCAs) using ALL four official STPA guidewords: "
+            "'Not Providing', 'Providing Causes Hazard', 'Wrong Timing or Order', and 'Stopped Too Soon or Applied Too Long'."
+        )
+        usr_p = (
+            f"Hazards:\n{json.dumps(state['hazards'], indent=2)}\n\n"
+            f"Control Structure:\n{json.dumps(state['control_structure'], indent=2)}\n\n"
+            "Generate 12-16 UCAs covering all 4 guidewords across digital, physical, hardware, personnel, and supply chain controllers."
+        )
+        out = invoke_structured(
+            llm,
+            _Step3Out,
+            sys_p,
+            usr_p,
+            tracker=tracker,
+            rate_limiter=rate_limiter,
+            experiment="exp2",
+            setup="stpa_sec",
+            model_name=state["model_name"],
+        )
+        return {"ucas": [x.model_dump() for x in out.ucas]}
+
+    def step4_loss_scenarios(state: STPASecState) -> dict[str, Any]:
+        sys_p = (
+            "You are performing STPA-Sec Step 4: Derive causal attack/loss scenarios for the UCAs. "
+            "Pay special attention to paths where NO individual software/hardware component is broken or buggy—instead, "
+            "adversaries exploit feedback spoofing, mismatched process models between controllers, timing windows, "
+            "or composition of individually authorized operations across Network/Physical/Machine/Personnel/Supply Chain streams."
+        )
+        usr_p = (
+            f"UCAs:\n{json.dumps(state['ucas'], indent=2)}\n\n"
+            f"Facility Context:\n{state['facility_doc'][:9000]}\n\n"
+            "Derive 12-16 detailed causal attack scenarios, honestly marking `non_component_failure_interaction` and `missed_by_component_stride`."
+        )
+        out = invoke_structured(
+            llm,
+            _Step4Out,
+            sys_p,
+            usr_p,
+            tracker=tracker,
+            rate_limiter=rate_limiter,
+            experiment="exp2",
+            setup="stpa_sec",
+            model_name=state["model_name"],
+        )
+        return {"loss_scenarios": [x.model_dump() for x in out.loss_scenarios]}
+
+    g = StateGraph(STPASecState)
+    g.add_node("step1_losses_hazards", step1_losses_hazards)
+    g.add_node("step2_control_structure", step2_control_structure)
+    g.add_node("step3_ucas", step3_ucas)
+    g.add_node("step4_loss_scenarios", step4_loss_scenarios)
+    g.add_edge(START, "step1_losses_hazards")
+    g.add_edge("step1_losses_hazards", "step2_control_structure")
+    g.add_edge("step2_control_structure", "step3_ucas")
+    g.add_edge("step3_ucas", "step4_loss_scenarios")
+    g.add_edge("step4_loss_scenarios", END)
+    return g.compile()
+
+
+class StrideFacilityState(TypedDict):
+    facility_doc: str
+    model_name: str
+    stride_report: dict[str, Any]
+
+
+def build_stride_facility_graph(
+    *,
+    model_name: str,
+    provider: str | None,
+    tracker: UsageTracker,
+    rate_limiter: RateLimiter,
+):
+    """Single-method STRIDE threat model baseline over the same SL5 facility."""
+    llm = build_chat_model(model_name=model_name, provider=provider, temperature=0.2)
+
+    def stride_node(state: StrideFacilityState) -> dict[str, Any]:
+        sys_p = (
+            "You are running a standard STRIDE threat model on the described system. "
+            "Enumerate Spoofing, Tampering, Repudiation, Information Disclosure, Denial of Service, "
+            "and Elevation of Privilege threats across components."
+        )
+        usr_p = f"System Specification:\n{state['facility_doc'][:16000]}\n\nGenerate 12-16 STRIDE threats."
+        out = invoke_structured(
+            llm,
+            ThreatModelReport,
+            sys_p,
+            usr_p,
+            tracker=tracker,
+            rate_limiter=rate_limiter,
+            experiment="exp2",
+            setup="stride_baseline",
+            model_name=state["model_name"],
+        )
+        return {"stride_report": out.model_dump()}
+
+    g = StateGraph(StrideFacilityState)
+    g.add_node("stride_analyze", stride_node)
+    g.add_edge(START, "stride_analyze")
+    g.add_edge("stride_analyze", END)
+    return g.compile()
+
+
+def run_exp2(
+    *,
+    data_dir: Path,
+    output_dir: Path,
+    models: list[str],
+    provider: str | None = None,
+    tracker: UsageTracker | None = None,
+    rate_limiter: RateLimiter | None = None,
+) -> dict[str, Any]:
+    """Compare STPA-Sec against STRIDE on the notional SL5 Frontier AI Data Centre."""
+    tracker = tracker or UsageTracker()
+    rate_limiter = rate_limiter or RateLimiter()
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    facility_doc = (data_dir / "sl5_notional_facility.md").read_text(encoding="utf-8")
+    all_runs: list[dict[str, Any]] = []
+
+    for model_name in models:
+        stpa_app = build_stpa_sec_graph(
+            model_name=model_name, provider=provider, tracker=tracker, rate_limiter=rate_limiter
+        )
+        stride_app = build_stride_facility_graph(
+            model_name=model_name, provider=provider, tracker=tracker, rate_limiter=rate_limiter
+        )
+
+        stpa_res = stpa_app.invoke(
+            {
+                "facility_doc": facility_doc,
+                "model_name": model_name,
+                "losses": [],
+                "hazards": [],
+                "control_structure": [],
+                "ucas": [],
+                "loss_scenarios": [],
+            }
+        )
+        stride_res = stride_app.invoke({"facility_doc": facility_doc, "model_name": model_name, "stride_report": {}})
+
+        stpa_scenarios = stpa_res["loss_scenarios"]
+        stride_threats = stride_res["stride_report"].get("threats", [])
+
+        stpa_texts = [f"{s['uca_id']} {s['attack_stream']}: {s['causal_pathway']}" for s in stpa_scenarios]
+        stride_texts = [f"{t['title']} ({t['component']}): {t['description']}" for t in stride_threats]
+        stride_ids = [t["threat_id"] for t in stride_threats]
+
+        # Measure how many STPA-Sec scenarios overlap with STRIDE vs are unique to STPA-Sec
+        overlap = match_predictions_to_reference(
+            stpa_texts,
+            stride_texts,
+            stride_ids,
+            cosine_threshold=0.22,
+            token_overlap_threshold=0.25,
+        )
+        matched_stpa_indices = {d["pred_index"] for d in overlap["match_details"]}
+        stpa_unique = [stpa_scenarios[i] for i in range(len(stpa_scenarios)) if i not in matched_stpa_indices]
+        no_broken_part_count = sum(1 for s in stpa_scenarios if s.get("non_component_failure_interaction"))
+
+        all_runs.append(
+            {
+                "model": model_name,
+                "stpa_counts": {
+                    "losses": len(stpa_res["losses"]),
+                    "hazards": len(stpa_res["hazards"]),
+                    "control_loops": len(stpa_res["control_structure"]),
+                    "ucas": len(stpa_res["ucas"]),
+                    "loss_scenarios": len(stpa_scenarios),
+                    "no_broken_part_scenarios": no_broken_part_count,
+                    "unique_vs_stride_count": len(stpa_unique),
+                    "unique_vs_stride_pct": round(len(stpa_unique) / max(1, len(stpa_scenarios)) * 100, 1),
+                },
+                "stride_count": len(stride_threats),
+                "stpa_full": stpa_res,
+                "stride_full": stride_res["stride_report"],
+                "stpa_unique_scenarios": stpa_unique,
+            }
+        )
+
+    out_path = output_dir / "exp2_results.json"
+    out_path.write_text(json.dumps({"experiment": "exp2_stpa_sec_vs_stride", "runs": all_runs}, indent=2), encoding="utf-8")
+    return {"runs": all_runs, "results_json": str(out_path)}

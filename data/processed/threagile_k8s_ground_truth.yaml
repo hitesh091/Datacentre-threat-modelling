@@ -1,0 +1,219 @@
+threagile_version: 1.0.0
+title: Kubernetes v1.13.4 Core Control Plane & Worker Architecture
+author:
+  name: Track 2 Reference Ground Truth (Derived from 2019 CNCF Audit Docs)
+business_criticality: mission-critical
+tags_available:
+- control-plane
+- worker-node
+- secrets
+data_assets:
+  cluster-state:
+    id: cluster-state
+    description: Kubernetes cluster desired and observed object state stored in etcd.
+    usage: business
+    confidentiality: confidential
+    integrity: mission-critical
+    availability: mission-critical
+  cluster-secrets:
+    id: cluster-secrets
+    description: Kubernetes Secrets, TLS keys, service-account tokens, and bootstrap
+      certificates.
+    usage: devops
+    confidentiality: strictly-confidential
+    integrity: mission-critical
+    availability: critical
+  pod-workloads:
+    id: pod-workloads
+    description: Pod specifications, scheduling bindings, and container images.
+    usage: business
+    confidentiality: restricted
+    integrity: critical
+    availability: critical
+technical_assets:
+  kubectl-client:
+    id: kubectl-client
+    description: External user or administrator CLI communicating with kube-apiserver.
+    type: external-entity
+    technology: cli
+    usage: devops
+    internet: true
+    data_assets_processed:
+    - pod-workloads
+    - cluster-secrets
+    communication_links:
+      kubectl-to-apiserver:
+        target: kube-apiserver
+        protocol: https
+        authentication: client-certificate
+        authorization: enduser-identity-propagation
+        data_assets_sent:
+        - pod-workloads
+        - cluster-secrets
+  kube-apiserver:
+    id: kube-apiserver
+    description: Central API gateway validating and serving REST requests to etcd
+      and control-plane watchers.
+    type: process
+    technology: web-service
+    usage: business
+    data_assets_processed:
+    - cluster-state
+    - cluster-secrets
+    - pod-workloads
+    communication_links:
+      apiserver-to-etcd:
+        target: etcd
+        protocol: https
+        authentication: client-certificate
+        data_assets_sent:
+        - cluster-state
+        - cluster-secrets
+        data_assets_received:
+        - cluster-state
+        - cluster-secrets
+      apiserver-to-kubelet:
+        target: kubelet
+        protocol: https
+        authentication: client-certificate
+        data_assets_sent:
+        - pod-workloads
+        - cluster-secrets
+  etcd:
+    id: etcd
+    description: Distributed key-value store persisting cluster state and secrets.
+    type: datastore
+    technology: database
+    usage: business
+    data_assets_stored:
+    - cluster-state
+    - cluster-secrets
+    communication_links: {}
+  kube-scheduler:
+    id: kube-scheduler
+    description: Watches unscheduled Pods via kube-apiserver and assigns them to worker
+      nodes.
+    type: process
+    technology: service-mesh
+    usage: business
+    data_assets_processed:
+    - pod-workloads
+    communication_links:
+      scheduler-to-apiserver:
+        target: kube-apiserver
+        protocol: https
+        authentication: client-certificate
+        data_assets_sent:
+        - pod-workloads
+        data_assets_received:
+        - pod-workloads
+  kube-controller-manager:
+    id: kube-controller-manager
+    description: Runs core control loops watching cluster state via kube-apiserver.
+    type: process
+    technology: service-mesh
+    usage: business
+    data_assets_processed:
+    - cluster-state
+    - pod-workloads
+    communication_links:
+      kcm-to-apiserver:
+        target: kube-apiserver
+        protocol: https
+        authentication: client-certificate
+        data_assets_sent:
+        - cluster-state
+        data_assets_received:
+        - cluster-state
+  cloud-controller-manager:
+    id: cloud-controller-manager
+    description: Integrates Kubernetes with underlying cloud provider APIs.
+    type: process
+    technology: service-mesh
+    usage: business
+    data_assets_processed:
+    - cluster-state
+    communication_links:
+      ccm-to-apiserver:
+        target: kube-apiserver
+        protocol: https
+        authentication: client-certificate
+        data_assets_received:
+        - cluster-state
+  kubelet:
+    id: kubelet
+    description: Worker node agent managing pod lifecycle and container runtime calls.
+    type: process
+    technology: daemon
+    usage: business
+    data_assets_processed:
+    - pod-workloads
+    - cluster-secrets
+    communication_links:
+      kubelet-to-apiserver:
+        target: kube-apiserver
+        protocol: https
+        authentication: client-certificate
+        data_assets_sent:
+        - pod-workloads
+        data_assets_received:
+        - pod-workloads
+        - cluster-secrets
+      kubelet-to-cri:
+        target: container-runtime
+        protocol: local-ipc
+        authentication: credentials-in-payload
+        data_assets_sent:
+        - pod-workloads
+        - cluster-secrets
+  kube-proxy:
+    id: kube-proxy
+    description: Node network proxy managing cluster service VIP and Pod routing.
+    type: process
+    technology: reverse-proxy
+    usage: business
+    data_assets_processed:
+    - cluster-state
+    communication_links:
+      kubeproxy-to-apiserver:
+        target: kube-apiserver
+        protocol: https
+        authentication: client-certificate
+        data_assets_received:
+        - cluster-state
+  container-runtime:
+    id: container-runtime
+    description: Container Runtime Interface executing workloads on worker nodes.
+    type: process
+    technology: container-platform
+    usage: business
+    data_assets_processed:
+    - pod-workloads
+    - cluster-secrets
+    communication_links: {}
+trust_boundaries:
+  external-client-zone:
+    id: external-client-zone
+    description: Untrusted external operator/client network outside the cluster.
+    type: network-cloud-provider
+    technical_assets_inside:
+    - kubectl-client
+  master-control-plane-zone:
+    id: master-control-plane-zone
+    description: Kubernetes Master / Control Plane trust zone.
+    type: network-on-prem
+    technical_assets_inside:
+    - kube-apiserver
+    - etcd
+    - kube-scheduler
+    - kube-controller-manager
+    - cloud-controller-manager
+  worker-node-zone:
+    id: worker-node-zone
+    description: Worker node zone running node agents and pod runtimes.
+    type: execution-environment
+    technical_assets_inside:
+    - kubelet
+    - kube-proxy
+    - container-runtime
+shared_runtimes: {}

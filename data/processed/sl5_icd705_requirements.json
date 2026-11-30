@@ -1,0 +1,37 @@
+{
+  "source": "SL5 Standard Section 2: ICD 705 Facility Requirements",
+  "url": "https://standard.sl5.org/icd-705",
+  "requirements": [
+    {
+      "id": "ICD705-SID",
+      "topic": "Security in Depth",
+      "summary": "Layered perimeter fencing, building access controls, and controlled areas surrounding Red Zones."
+    },
+    {
+      "id": "ICD705-ZONES",
+      "topic": "Red/Black Zone Architecture",
+      "summary": "SL5 Network operates exclusively in physically hardened Red Zones; Black Zones have zero network path to SL5-protected information."
+    },
+    {
+      "id": "ICD705-CONST",
+      "topic": "SCIF Construction",
+      "summary": "Continuous 6-sided Red Zone perimeter (walls, floor, ceiling), Sound Group 3 or 4 acoustic attenuation, no windows, protected utility penetrations."
+    },
+    {
+      "id": "ICD705-TEMPEST",
+      "topic": "TEMPEST Countermeasures",
+      "summary": "NSTISSAM TEMPEST/1-92 RF shielding (100 dB rack shielding 1 kHz-10 GHz), dedicated power conditioning, hardwired equipment only (no wireless)."
+    },
+    {
+      "id": "ICD705-IDS",
+      "topic": "Intrusion Detection Systems",
+      "summary": "ICD 705 Ch. 7 IDS sensors at all entry points + interior motion sensors; 5-min open-storage / 15-min closed-storage alarm response."
+    },
+    {
+      "id": "ICD705-PDS",
+      "topic": "Transmission Security (PDS)",
+      "summary": "Protected Distribution Systems per CNSSI 7003 (hardened/alarmed conduit) for Weight Enclave traffic leaving Red Zone perimeter."
+    }
+  ],
+  "verbatim_text": "SL5 Standard\nICD 705 Facility Requirements\nPrevious\nOpen Questions\nNext\nControl Specifications\nICD 705 Facility Requirements\nPhysical security facility construction requirements with no direct NIST SP 800-53 equivalent\nPhysical security forms the foundation for all other SL5 protections\n[\n6\n]\n,\n[\n7\n]\n,\n[\n18\n]\n,\n[\n19\n]\n. This section specifies facility construction requirements that have no direct NIST SP 800-53 equivalent. These requirements draw on an applicable subset of ICD 705 and ICS 705-1 (Physical and Technical Standards for Sensitive Compartmented Information Facilities), published by the Office of the Director of National Intelligence\n[\n6\n]\n,\n[\n7\n]\n,\n[\n18\n]\n,\n[\n19\n]\n. The particular subset is determined by whether the threat model being prioritized is theft of model weights and cryptographic keys, or also extends to sabotage, autonomy threats, and algorithmic IP theft. SL5-level security may generally warrant an updated version of ICD 705 plus potential additional AI-datacenter and AI-SCIF specific overlays. ICD 705 provides detailed specifications for perimeter construction, intrusion detection, access control, acoustic protection, and TEMPEST countermeasures; this section summarizes key requirements and SL5-specific adaptations.\nAdaptation for SL5:\n\u201cSL5-protected information\u201d (covered models and secrets) replaces \u201cClassified Information\u201d\n[\n21\n]\nChief Security Officer (CSO) or Site Security Manager serves as accreditation authority\nSecurity in Depth\nFacility design implements Security in Depth (SID)\u2014layered security controls that increase the probability of detecting unauthorized access attempts before reaching the Red Zone perimeter. Layers may include perimeter fencing, building access controls, and controlled areas surrounding Red Zones. SID considerations should inform site selection and building layout.\nZone Architecture\nRed Zone: The SL5 Network operates within Red Zones\u2014physically hardened environments constructed to ICD 705/ICS 705-1 standards. Any system with network access to SL5-protected information must be within a Red Zone. Red Zones may span multiple geographically distributed facilities.\nBlack Zone: Areas with no network path to SL5-protected information. Black Zones may exist within the same facility as Red Zones but are completely network-isolated.\nConstruction\nRed Zones form complete physical enclosures per ICS 705-1\u2014walls, floor, and ceiling create a continuous barrier with no gaps. Acoustic attenuation (Sound Group 3 or 4) prevents eavesdropping through the perimeter\n[\n7\n]\n,\n[\n19\n]\n. Windows are prohibited; where required by safety codes, they must be non-opening with RF/optical shielding. All utility penetrations (HVAC, power, fire suppression) must maintain perimeter integrity.\nTEMPEST\nRed Zones require TEMPEST countermeasures per NSTISSAM TEMPEST/1\u201192, pre-engineered into construction to the maximum extent practicable\n[\n9\n]\n,\n[\n17\n]\n. RF shielding prevents electromagnetic signal egress from the perimeter, dedicated power conditioning prevents power-line analysis, and all equipment must be hardwired\u2014no wireless devices permitted.\nIntrusion Detection\nRed Zones require intrusion detection systems (IDS) per ICD 705 Chapter 7, with sensors covering all perimeter entry points and motion detection within the space. Alarm response time requirements depend on storage type: 5 minutes for open storage (Sensitive compartmented information (SCI) material accessible outside containers), 15 minutes for closed storage (SCI material secured in General Services Administration (GSA)-approved containers when unoccupied)\n[\n6\n]\n,\n[\n7\n]\n,\n[\n19\n]\n.\nTransmission Security\nAll Weight Enclave traffic leaving the Red Zone perimeter requires Protected Distribution Systems (PDS) per CNSSI 7003\u2014including encrypted inter-building connections\n[\n8\n]\n. PDS provides physical protection through hardened conduit and alarmed carriers.\nWas this section helpful?\nHelpful\nNot helpful\nLeave feedback\nPrevious\nOpen Questions\nNext\nControl Specifications"
+}

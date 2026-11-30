@@ -1,0 +1,189 @@
+threagile_version: 1.0.0
+title: SL5 Frontier AI Facility Software & Network Architecture (Software/Network
+  Scope Only)
+author:
+  name: Track 2 Reference Ground Truth (Derived from SL5 Standard v0.1.3)
+business_criticality: mission-critical
+tags_available:
+- sl5-network
+- weight-enclave
+- black-zone
+data_assets:
+  covered-model-weights:
+    id: covered-model-weights
+    description: Frontier AI model parameters stored and processed solely inside Weight
+      Enclaves.
+    usage: business
+    confidentiality: strictly-confidential
+    integrity: mission-critical
+    availability: mission-critical
+  training-datasets:
+    id: training-datasets
+    description: Curated training datasets transferred across quarantine review into
+      SL5 Network.
+    usage: business
+    confidentiality: confidential
+    integrity: mission-critical
+    availability: critical
+  cryptographic-keys:
+    id: cryptographic-keys
+    description: HSM/accelerator root-of-trust and post-quantum inter-facility encryption
+      keys.
+    usage: devops
+    confidentiality: strictly-confidential
+    integrity: mission-critical
+    availability: critical
+  signed-ml-code:
+    id: signed-ml-code
+    description: Cryptographically signed training and inference binaries approved
+      for Weight Enclave execution.
+    usage: devops
+    confidentiality: restricted
+    integrity: mission-critical
+    availability: critical
+technical_assets:
+  black-zone-ingress-gateway:
+    id: black-zone-ingress-gateway
+    description: External/Black Zone staging source with zero direct network path
+      to SL5 Network (media/air-gap transfer only).
+    type: external-entity
+    technology: gateway
+    usage: devops
+    data_assets_processed:
+    - training-datasets
+    - signed-ml-code
+    communication_links:
+      airgap-media-import:
+        target: quarantine-review-service
+        protocol: physical-media-import
+        authentication: two-person-dual-auth
+        data_assets_sent:
+        - training-datasets
+        - signed-ml-code
+  quarantine-review-service:
+    id: quarantine-review-service
+    description: Air-gapped inspection and malware/adversarial-content scanning gateway
+      inside SL5 Network.
+    type: process
+    technology: gateway
+    usage: devops
+    data_assets_processed:
+    - training-datasets
+    - signed-ml-code
+    communication_links:
+      quarantine-to-rd-cluster:
+        target: sl5-rd-compute
+        protocol: https
+        authentication: client-certificate
+        data_assets_sent:
+        - training-datasets
+        - signed-ml-code
+  sl5-rd-compute:
+    id: sl5-rd-compute
+    description: Confined R&D cluster in broader SL5 Network outside Weight Enclaves.
+    type: process
+    technology: compute-cluster
+    usage: business
+    data_assets_processed:
+    - training-datasets
+    - signed-ml-code
+    communication_links:
+      rd-to-enclave-guard:
+        target: enclave-bandwidth-guard
+        protocol: https
+        authentication: two-person-dual-auth
+        data_assets_sent:
+        - signed-ml-code
+        - training-datasets
+      site-to-site-encryptor:
+        target: remote-sl5-office-gateway
+        protocol: ipsec-dual-inline-pqc
+        authentication: client-certificate
+        data_assets_sent:
+        - signed-ml-code
+  remote-sl5-office-gateway:
+    id: remote-sl5-office-gateway
+    description: Remote SL5 office Red Zone terminal connected via dual inline post-quantum
+      encryptors.
+    type: process
+    technology: gateway
+    usage: business
+    data_assets_processed:
+    - signed-ml-code
+    communication_links: {}
+  enclave-bandwidth-guard:
+    id: enclave-bandwidth-guard
+    description: Hardware-enforced outbound bandwidth limiter and code-signing verifier
+      at Weight Enclave boundary.
+    type: process
+    technology: gateway
+    usage: devops
+    data_assets_processed:
+    - signed-ml-code
+    - training-datasets
+    communication_links:
+      guard-to-accelerators:
+        target: weight-enclave-accelerators
+        protocol: encrypted-fabric
+        authentication: hardware-attestation
+        data_assets_sent:
+        - signed-ml-code
+        - training-datasets
+  weight-enclave-accelerators:
+    id: weight-enclave-accelerators
+    description: Hardened AI accelerators with integrated root-of-trust, device-controlled
+      memory isolation, and interconnect encryption.
+    type: process
+    technology: compute-cluster
+    usage: business
+    data_assets_processed:
+    - covered-model-weights
+    - cryptographic-keys
+    - signed-ml-code
+    communication_links:
+      accelerators-to-weight-store:
+        target: weight-enclave-storage
+        protocol: encrypted-fabric
+        authentication: hardware-attestation
+        data_assets_sent:
+        - covered-model-weights
+        data_assets_received:
+        - covered-model-weights
+        - cryptographic-keys
+  weight-enclave-storage:
+    id: weight-enclave-storage
+    description: Encrypted checkpoint and cryptographic key storage inside single-facility
+      Weight Enclave.
+    type: datastore
+    technology: database
+    usage: business
+    data_assets_stored:
+    - covered-model-weights
+    - cryptographic-keys
+    communication_links: {}
+trust_boundaries:
+  black-zone:
+    id: black-zone
+    description: Network-isolated untrusted zone outside SL5 Network.
+    type: network-on-prem
+    technical_assets_inside:
+    - black-zone-ingress-gateway
+  sl5-network-zone:
+    id: sl5-network-zone
+    description: Air-gapped SL5 Red Zone network hosting R&D operations and inter-facility
+      links.
+    type: network-on-prem
+    technical_assets_inside:
+    - quarantine-review-service
+    - sl5-rd-compute
+    - remote-sl5-office-gateway
+  weight-enclave-zone:
+    id: weight-enclave-zone
+    description: Single-facility isolated Weight Enclave running allow-by-exception
+      signed code on hardened accelerators.
+    type: execution-environment
+    technical_assets_inside:
+    - enclave-bandwidth-guard
+    - weight-enclave-accelerators
+    - weight-enclave-storage
+shared_runtimes: {}
