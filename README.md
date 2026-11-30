@@ -1,7 +1,4 @@
-# SL5-ThreatBench: A Plain-English Research Paper & Engineering Guide for Track 2 Threat Modelling
-
-> **Apart Research × Security Level 5 (SL5) Sprint — Track 2: Threat Modelling**  
-> **Workspace:** `d:\Hitesh2\TM` | **Agent Stack:** LangGraph + LangChain + Gemini | **Data Policy:** 100% Public Primary Artifacts
+# SL5-ThreatBench: Engineering Guide Threat Modelling
 
 ---
 
