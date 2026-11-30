@@ -302,15 +302,16 @@ def score_threagile_against_ground_truth(pred_yaml: dict[str, Any], gt_yaml: dic
             cosine_threshold=0.25,
             token_overlap_threshold=0.33,
         )
-        m = len(res["matched_ref_ids"])
-        p = m / len(pred_names)
-        r = m / len(gt_names)
+        m_ref = len(res["matched_ref_ids"])
+        m_pred = len({d["pred_index"] for d in res["match_details"]})
+        p = m_pred / len(pred_names)
+        r = m_ref / len(gt_names)
         f1 = (2 * p * r / (p + r)) if (p + r) > 0 else 0.0
         return {
             "precision": round(p, 4),
             "recall": round(r, 4),
             "f1": round(f1, 4),
-            "matched": m,
+            "matched": m_ref,
             "gt_count": len(gt_names),
             "pred_count": len(pred_names),
             "matched_gt_ids": res["matched_ref_ids"],

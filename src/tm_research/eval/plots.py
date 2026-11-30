@@ -164,9 +164,12 @@ def plot_exp4(runs_dir: Path, fig_dir: Path, data_dir: Path) -> Path | None:
     ax.set_yticks(np.arange(len(families)))
     ax.set_xticklabels(cats, rotation=25, ha="right", fontsize=8.5)
     ax.set_yticklabels(families, fontsize=9)
+    max_val = max(1, int(vals.max()))
     for i in range(vals.shape[0]):
         for j in range(vals.shape[1]):
-            ax.text(j, i, str(int(vals[i, j])), ha="center", va="center", color="black", fontsize=8)
+            cell = int(vals[i, j])
+            txt_color = "white" if cell > max_val * 0.55 else "black"
+            ax.text(j, i, str(cell), ha="center", va="center", color=txt_color, fontsize=8)
     ax.set_title(f"Figure 4: SL5 Control Families Mapped to RAND 9 Attack Categories ({first['model']})")
     ax.set_xlabel("RAND RR-A2849-1 Attack Category")
     ax.set_ylabel("SL5 NIST / ICD 705 Family")
@@ -185,33 +188,78 @@ def plot_exp5(runs_dir: Path, fig_dir: Path) -> Path | None:
     if not runs:
         return None
 
-    fig, ax = plt.subplots(figsize=(9, 4.8))
+    fig, ax = plt.subplots(figsize=(10.5, 5.4))
     palette = {
         "single_prompt": "#64748b",
         "plan_and_execute": "#2563eb",
         "generator_critic": "#059669",
         "d_cipher_planner_executors": "#dc2626",
     }
-    for r in runs:
+    markers = ["o", "D", "^", "s"]
+    unique_models = list(dict.fromkeys(r["model"] for r in runs))
+    model_marker = {m: markers[i % len(markers)] for i, m in enumerate(unique_models)}
+    max_x = max((r["total_tokens"] / 1000.0 for r in runs), default=10.0)
+    sorted_runs = sorted(runs, key=lambda r: (r["total_tokens"], r["rand_coverage"]))
+
+    # Non-overlapping annotation anchor slots relative to point
+    slot_offsets = [(10, -20), (20, 4), (32, -20), (12, 18), (-12, -20), (-12, 14), (8, -24), (10, 14)]
+    for idx, r in enumerate(sorted_runs):
         arch = r["architecture"]
+        mdl = r["model"]
+        xk = r["total_tokens"] / 1000.0
+        yk = r["rand_coverage"] * 100
         ax.scatter(
-            r["total_tokens"] / 1000.0,
-            r["rand_coverage"] * 100,
-            s=140,
+            xk,
+            yk,
+            s=145,
+            marker=model_marker[mdl],
             color=palette.get(arch, "#111827"),
-            alpha=0.88,
+            alpha=0.90,
             edgecolors="black",
+            zorder=4,
         )
+        dx, dy = slot_offsets[idx % len(slot_offsets)]
+        # Never push labels left across the y-axis when x is small
+        if xk < max_x * 0.25 and dx < 0:
+            dx = abs(dx)
+        ha = "right" if dx < 0 else "left"
+        short_model = mdl.replace("gemini-", "").replace("-dryrun", "")
+        short_arch = {
+            "single_prompt": "single",
+            "plan_and_execute": "plan+exec",
+            "generator_critic": "gen+critic",
+            "d_cipher_planner_executors": "D-CIPHER",
+        }.get(arch, arch)
         ax.annotate(
-            f"{r['model']} | {arch}",
-            (r["total_tokens"] / 1000.0, r["rand_coverage"] * 100),
+            f"{short_model} | {short_arch} ({yk:.0f}%)",
+            (xk, yk),
             textcoords="offset points",
-            xytext=(6, 6),
-            fontsize=8.5,
+            xytext=(dx, dy),
+            ha=ha,
+            fontsize=8.2,
+            bbox={"boxstyle": "round,pad=0.2", "facecolor": "white", "alpha": 0.88, "edgecolor": "#cbd5e1"},
+            arrowprops={"arrowstyle": "-", "color": "#94a3b8", "lw": 0.8},
+            zorder=5,
         )
+
+    from matplotlib.lines import Line2D
+    arch_handles = [
+        Line2D([0], [0], marker="o", color="w", markerfacecolor=c, markeredgecolor="black", markersize=9, label=a)
+        for a, c in palette.items()
+        if any(r["architecture"] == a for r in runs)
+    ]
+    model_handles = [
+        Line2D([0], [0], marker=model_marker[m], color="w", markerfacecolor="#e2e8f0", markeredgecolor="black", markersize=8.5, label=m)
+        for m in unique_models
+    ]
+    leg1 = ax.legend(handles=arch_handles, loc="lower right", frameon=True, fontsize=8.2, title="Architecture")
+    ax.add_artist(leg1)
+    ax.legend(handles=model_handles, loc="upper left", frameon=True, fontsize=8.2, title="Model")
+
     ax.set_xlabel("Total Tokens Consumed (Thousands)")
     ax.set_ylabel("Coverage of RAND 38 Attack Vectors (%)")
-    ax.set_ylim(0, 105)
+    ax.set_xlim(0, max(5.0, max_x * 1.24))
+    ax.set_ylim(0, 108)
     ax.set_title("Figure 5: Architecture Bake-Off — Attack-Vector Recall vs. Token Cost")
     fig.tight_layout()
     out = fig_dir / "fig5_exp5_bakeoff_pareto.png"

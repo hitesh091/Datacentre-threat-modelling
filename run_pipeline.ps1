@@ -4,12 +4,13 @@ One-command runner for SL5-ThreatBench (Track 2: Threat Modelling).
 
 .EXAMPLE
 .\run_pipeline.ps1 -Mode test
+.\run_pipeline.ps1 -Mode dryrun
 .\run_pipeline.ps1 -Mode run -Provider google_ai_studio -Models gemini-3.8-flash,gemini-4-hydrogen
 .\run_pipeline.ps1 -Mode run -Provider gemini_cli -Models gemini-3.8-flash,gemini-4-hydrogen
 .\run_pipeline.ps1 -Mode report -Author "Your Name" -Affiliation "Your Lab"
 #>
 param(
-    [ValidateSet("test", "run", "report", "all")]
+    [ValidateSet("test", "dryrun", "run", "report", "all")]
     [string]$Mode = "test",
     [ValidateSet("google_ai_studio", "gemini_cli")]
     [string]$Provider = "google_ai_studio",
@@ -29,6 +30,12 @@ $env:PYTHONPATH = Join-Path $Root "src"
 if ($Mode -eq "test" -or $Mode -eq "all") {
     Write-Host ">>> Running pytest suite..." -ForegroundColor Cyan
     & $Py -m pytest (Join-Path $Root "tests\test_tm_pipeline.py") -v
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+
+if ($Mode -eq "dryrun") {
+    Write-Host ">>> Running full offline pipeline dry run (exp1..exp5 + plots)..." -ForegroundColor Cyan
+    & $Py (Join-Path $Root "scripts\dryrun_all.py")
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
