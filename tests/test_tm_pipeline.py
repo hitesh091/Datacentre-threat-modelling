@@ -403,3 +403,27 @@ def test_zero_token_callback_triggers_char_fallback() -> None:
     assert summary["input_tokens"] > 0
     assert summary["output_tokens"] > 0
 
+
+def test_qa_mastery_handbook_has_50_unique_qas(tmp_path: Path) -> None:
+    import importlib.util
+
+    script_path = Path(__file__).resolve().parents[1] / "scripts" / "build_qa_mastery_pdf.py"
+    spec = importlib.util.spec_from_file_location("build_qa_mastery_pdf", script_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    items = [item for section in mod.MODULES for item in section["items"]]
+    assert len(items) == 50
+    assert [it[0] for it in items] == [f"Q{i:02d}" for i in range(1, 51)]
+    assert all(len(it[3].strip()) > 20 and len(it[4].strip()) > 40 and len(it[5].strip()) > 15 for it in items)
+
+    sample_pdf = mod.QAPDF()
+    sample_pdf.add_page()
+    q0 = items[0]
+    sample_pdf.qa_card(*q0)
+    out = tmp_path / "qa_card_smoke.pdf"
+    sample_pdf.output(str(out))
+    assert out.exists() and out.stat().st_size > 1000
+
+
