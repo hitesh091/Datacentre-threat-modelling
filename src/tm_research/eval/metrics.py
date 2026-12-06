@@ -128,35 +128,36 @@ def match_predictions_to_reference(
     ref_toks = [_tokens(t) for t in reference_texts]
     pred_toks = [_tokens(t) for t in predicted_texts]
 
-    matched_refs: set[str] = set()
-    matched_preds: set[int] = set()
-    details: list[dict[str, Any]] = []
-
-    for r_idx, ref_id in enumerate(reference_ids):
-        best_p = -1
-        best_score = 0.0
-        best_jac = 0.0
+    candidates: list[tuple[float, float, float, int, int]] = []
+    for r_idx in range(len(reference_ids)):
         for p_idx in range(len(predicted_texts)):
             cos = float(sim_mat[p_idx, r_idx])
             inter = len(pred_toks[p_idx] & ref_toks[r_idx])
             union = max(1, len(pred_toks[p_idx] | ref_toks[r_idx]))
             jac = inter / union
-            score = max(cos, jac)
-            if (cos >= cosine_threshold or jac >= token_overlap_threshold) and score > best_score:
-                best_score = score
-                best_p = p_idx
-                best_jac = jac
-        if best_p != -1:
-            matched_refs.add(ref_id)
-            matched_preds.add(best_p)
-            details.append(
-                {
-                    "ref_id": ref_id,
-                    "pred_index": best_p,
-                    "cosine": round(float(sim_mat[best_p, r_idx]), 4),
-                    "token_jaccard": round(best_jac, 4),
-                }
-            )
+            if cos >= cosine_threshold or jac >= token_overlap_threshold:
+                candidates.append((max(cos, jac), cos, jac, p_idx, r_idx))
+
+    # Enforce 1-to-1 bipartite matching so one broad prediction cannot inflate multiple references
+    candidates.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
+    matched_refs: set[str] = set()
+    matched_preds: set[int] = set()
+    details: list[dict[str, Any]] = []
+
+    for _, cos, jac, p_idx, r_idx in candidates:
+        ref_id = reference_ids[r_idx]
+        if ref_id in matched_refs or p_idx in matched_preds:
+            continue
+        matched_refs.add(ref_id)
+        matched_preds.add(p_idx)
+        details.append(
+            {
+                "ref_id": ref_id,
+                "pred_index": p_idx,
+                "cosine": round(cos, 4),
+                "token_jaccard": round(jac, 4),
+            }
+        )
 
     coverage = len(matched_refs) / len(reference_ids)
     precision = len(matched_preds) / len(predicted_texts)
@@ -205,8 +206,18 @@ def compute_fleiss_kappa(binary_matrix: list[list[int]]) -> float:
     return round((p_bar - p_e) / (1.0 - p_e), 4)
 
 
+def _schema_enum(schema: dict[str, Any], *path: str) -> set[str]:
+    node: Any = schema
+    for key in path:
+        if not isinstance(node, dict):
+            return set()
+        node = node.get(key, {})
+    enum_vals = node.get("enum", []) if isinstance(node, dict) else []
+    return set(enum_vals) if isinstance(enum_vals, list) else set()
+
+
 def validate_threagile_model(model_dict: dict[str, Any], schema_path: Path | None = None) -> dict[str, Any]:
-    """Validate Threagile YAML structure, referential integrity, and software-only scope."""
+    """Validate Threagile YAML structure, official schema enums, referential integrity, and software-only scope."""
     errors: list[str] = []
     warnings: list[str] = []
 
@@ -222,24 +233,85 @@ def validate_threagile_model(model_dict: dict[str, Any], schema_path: Path | Non
         errors.append("data_assets, technical_assets, and trust_boundaries must be YAML mappings")
         return {"valid": False, "errors": errors, "warnings": warnings, "non_software_leaks": []}
 
-    valid_boundary_types: set[str] = set()
+    schema: dict[str, Any] = {}
     if schema_path and schema_path.exists():
         schema = json.loads(schema_path.read_text(encoding="utf-8"))
-        tb_enum = (
-            schema.get("properties", {})
-            .get("trust_boundaries", {})
-            .get("additionalProperties", {})
-            .get("properties", {})
-            .get("type", {})
-            .get("enum", [])
-        )
-        valid_boundary_types = set(tb_enum)
 
-    # Check referential integrity of technical assets -> data assets & communication link targets
+    for rk in schema.get("required", []):
+        if rk not in model_dict or model_dict[rk] is None:
+            errors.append(f"Missing required root section from schema: {rk}")
+
+    valid_crit = _schema_enum(schema, "properties", "business_criticality")
+    if valid_crit and model_dict.get("business_criticality") not in valid_crit:
+        errors.append(
+            f"Root business_criticality '{model_dict.get('business_criticality')}' not in schema enum {sorted(valid_crit)}"
+        )
+
+    da_props = ("properties", "data_assets", "additionalProperties", "properties")
+    da_enums = {
+        "usage": _schema_enum(schema, *da_props, "usage"),
+        "quantity": _schema_enum(schema, *da_props, "quantity"),
+        "confidentiality": _schema_enum(schema, *da_props, "confidentiality"),
+        "integrity": _schema_enum(schema, *da_props, "integrity"),
+        "availability": _schema_enum(schema, *da_props, "availability"),
+    }
+    da_req = schema.get("properties", {}).get("data_assets", {}).get("additionalProperties", {}).get("required", [])
+    for da_key, da in data_assets.items():
+        if not isinstance(da, dict):
+            errors.append(f"Data asset '{da_key}' is not a mapping")
+            continue
+        for rk in da_req:
+            if rk not in da:
+                errors.append(f"Data asset '{da_key}' missing required key '{rk}'")
+        for field_name, allowed in da_enums.items():
+            if allowed and da.get(field_name) not in allowed:
+                errors.append(f"Data asset '{da_key}' has invalid {field_name} '{da.get(field_name)}'")
+
+    ta_props = ("properties", "technical_assets", "additionalProperties", "properties")
+    ta_req = schema.get("properties", {}).get("technical_assets", {}).get("additionalProperties", {}).get("required", [])
+    ta_enums = {
+        "type": _schema_enum(schema, *ta_props, "type"),
+        "usage": _schema_enum(schema, *ta_props, "usage"),
+        "size": _schema_enum(schema, *ta_props, "size"),
+        "technology": _schema_enum(schema, *ta_props, "technology"),
+        "machine": _schema_enum(schema, *ta_props, "machine"),
+        "encryption": _schema_enum(schema, *ta_props, "encryption"),
+        "confidentiality": _schema_enum(schema, *ta_props, "confidentiality"),
+        "integrity": _schema_enum(schema, *ta_props, "integrity"),
+        "availability": _schema_enum(schema, *ta_props, "availability"),
+    }
+    link_props = (*ta_props, "communication_links", "additionalProperties", "properties")
+    link_req = (
+        schema.get("properties", {})
+        .get("technical_assets", {})
+        .get("additionalProperties", {})
+        .get("properties", {})
+        .get("communication_links", {})
+        .get("additionalProperties", {})
+        .get("required", [])
+    )
+    link_enums = {
+        "protocol": _schema_enum(schema, *link_props, "protocol"),
+        "authentication": _schema_enum(schema, *link_props, "authentication"),
+        "authorization": _schema_enum(schema, *link_props, "authorization"),
+        "usage": _schema_enum(schema, *link_props, "usage"),
+    }
+    tb_req = schema.get("properties", {}).get("trust_boundaries", {}).get("additionalProperties", {}).get("required", [])
+    valid_boundary_types = _schema_enum(schema, "properties", "trust_boundaries", "additionalProperties", "properties", "type")
+
+    # Check schema enums & referential integrity of technical assets -> data assets & communication link targets
     for ta_key, ta in tech_assets.items():
         if not isinstance(ta, dict):
             errors.append(f"Technical asset {ta_key} is not a mapping")
             continue
+        for rk in ta_req:
+            if rk not in ta:
+                errors.append(f"Technical asset '{ta_key}' missing required key '{rk}'")
+        if schema and "technology" not in ta and "technologies" not in ta:
+            errors.append(f"Technical asset '{ta_key}' must define 'technology' or 'technologies'")
+        for field_name, allowed in ta_enums.items():
+            if allowed and field_name in ta and ta.get(field_name) not in allowed:
+                errors.append(f"Technical asset '{ta_key}' has invalid {field_name} '{ta.get(field_name)}'")
         for da_ref in (ta.get("data_assets_processed") or []) + (ta.get("data_assets_stored") or []):
             if da_ref not in data_assets:
                 errors.append(f"Technical asset '{ta_key}' references unknown data_asset '{da_ref}'")
@@ -247,6 +319,14 @@ def validate_threagile_model(model_dict: dict[str, Any], schema_path: Path | Non
             if not isinstance(link, dict):
                 errors.append(f"Communication link '{link_key}' on '{ta_key}' is not a mapping")
                 continue
+            for rk in link_req:
+                if rk not in link:
+                    errors.append(f"Communication link '{ta_key}.{link_key}' missing required key '{rk}'")
+            for l_field, allowed in link_enums.items():
+                if allowed and link.get(l_field) not in allowed:
+                    errors.append(
+                        f"Communication link '{ta_key}.{link_key}' has invalid {l_field} '{link.get(l_field)}'"
+                    )
             target = link.get("target")
             if not target or target not in tech_assets:
                 errors.append(f"Link '{ta_key}.{link_key}' targets unknown technical_asset '{target}'")
@@ -258,6 +338,9 @@ def validate_threagile_model(model_dict: dict[str, Any], schema_path: Path | Non
         if not isinstance(tb, dict):
             errors.append(f"Trust boundary '{tb_key}' is not a mapping")
             continue
+        for rk in tb_req:
+            if rk not in tb:
+                errors.append(f"Trust boundary '{tb_key}' missing required key '{rk}'")
         if valid_boundary_types and tb.get("type") not in valid_boundary_types:
             errors.append(f"Trust boundary '{tb_key}' has invalid type '{tb.get('type')}' (valid: {sorted(valid_boundary_types)})")
         for ta_ref in tb.get("technical_assets_inside") or []:
@@ -364,6 +447,7 @@ def sample_mappings_for_human_audit(
         by_strength.setdefault(row.get("coverage_strength", "unknown"), []).append(row)
 
     selected: list[dict[str, Any]] = []
+    seen_ids: set[int] = set()
     if not mapping_rows:
         return selected
 
@@ -371,11 +455,21 @@ def sample_mappings_for_human_audit(
     for strength, items in sorted(by_strength.items()):
         quota = max(1, round(sample_size * len(items) / total))
         chosen = rng.sample(items, min(quota, len(items)))
-        selected.extend(chosen)
+        for item in chosen:
+            seen_ids.add(id(item))
+            selected.append(item)
+
+    if len(selected) < min(sample_size, total):
+        remaining = [row for row in mapping_rows if id(row) not in seen_ids]
+        need = min(sample_size, total) - len(selected)
+        selected.extend(rng.sample(remaining, min(need, len(remaining))))
 
     rng.shuffle(selected)
     selected = selected[:sample_size]
+    out: list[dict[str, Any]] = []
     for item in selected:
-        item.setdefault("human_verdict", "")  # CORRECT | FALSE_POSITIVE | OVERSTATED | WRONG_VECTOR
-        item.setdefault("human_reviewer_notes", "")
-    return selected
+        copy = dict(item)
+        copy.setdefault("human_verdict", "")  # CORRECT | FALSE_POSITIVE | OVERSTATED | WRONG_VECTOR
+        copy.setdefault("human_reviewer_notes", "")
+        out.append(copy)
+    return out

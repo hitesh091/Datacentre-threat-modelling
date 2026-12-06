@@ -12,6 +12,7 @@ data_assets:
     id: cluster-state
     description: Kubernetes cluster desired and observed object state stored in etcd.
     usage: business
+    quantity: many
     confidentiality: confidential
     integrity: mission-critical
     availability: mission-critical
@@ -20,6 +21,7 @@ data_assets:
     description: Kubernetes Secrets, TLS keys, service-account tokens, and bootstrap
       certificates.
     usage: devops
+    quantity: few
     confidentiality: strictly-confidential
     integrity: mission-critical
     availability: critical
@@ -27,6 +29,7 @@ data_assets:
     id: pod-workloads
     description: Pod specifications, scheduling bindings, and container images.
     usage: business
+    quantity: many
     confidentiality: restricted
     integrity: critical
     availability: critical
@@ -37,35 +40,78 @@ technical_assets:
     type: external-entity
     technology: cli
     usage: devops
+    used_as_client_by_human: true
+    out_of_scope: false
+    size: service
     internet: true
+    machine: virtual
+    encryption: none
+    owner: null
+    confidentiality: confidential
+    integrity: critical
+    availability: critical
+    multi_tenant: false
+    redundant: false
+    custom_developed_parts: false
     data_assets_processed:
     - pod-workloads
     - cluster-secrets
+    data_assets_stored: []
+    data_formats_accepted:
+    - json
     communication_links:
       kubectl-to-apiserver:
         target: kube-apiserver
+        description: kubectl REST API requests over TLS
         protocol: https
         authentication: client-certificate
-        authorization: enduser-identity-propagation
+        authorization: end-user-identity-propagation
+        vpn: false
+        ip_filtered: false
+        readonly: false
+        usage: devops
         data_assets_sent:
         - pod-workloads
         - cluster-secrets
+        data_assets_received: []
   kube-apiserver:
     id: kube-apiserver
     description: Central API gateway validating and serving REST requests to etcd
       and control-plane watchers.
     type: process
-    technology: web-service
+    technology: web-service-rest
     usage: business
+    used_as_client_by_human: false
+    out_of_scope: false
+    size: service
+    internet: false
+    machine: container
+    encryption: none
+    owner: null
+    confidentiality: confidential
+    integrity: critical
+    availability: critical
+    multi_tenant: false
+    redundant: false
+    custom_developed_parts: false
     data_assets_processed:
     - cluster-state
     - cluster-secrets
     - pod-workloads
+    data_assets_stored: []
+    data_formats_accepted:
+    - json
     communication_links:
       apiserver-to-etcd:
         target: etcd
+        description: Cluster state persistence over gRPC/HTTPS
         protocol: https
         authentication: client-certificate
+        authorization: technical-user
+        vpn: false
+        ip_filtered: false
+        readonly: false
+        usage: business
         data_assets_sent:
         - cluster-state
         - cluster-secrets
@@ -74,35 +120,80 @@ technical_assets:
         - cluster-secrets
       apiserver-to-kubelet:
         target: kubelet
+        description: Pod scheduling and execution control channel
         protocol: https
         authentication: client-certificate
+        authorization: technical-user
+        vpn: false
+        ip_filtered: false
+        readonly: false
+        usage: business
         data_assets_sent:
         - pod-workloads
         - cluster-secrets
+        data_assets_received: []
   etcd:
     id: etcd
     description: Distributed key-value store persisting cluster state and secrets.
     type: datastore
     technology: database
     usage: business
+    used_as_client_by_human: false
+    out_of_scope: false
+    size: service
+    internet: false
+    machine: container
+    encryption: none
+    owner: null
+    confidentiality: confidential
+    integrity: critical
+    availability: critical
+    multi_tenant: false
+    redundant: false
+    custom_developed_parts: false
+    data_assets_processed: []
     data_assets_stored:
     - cluster-state
     - cluster-secrets
+    data_formats_accepted:
+    - json
     communication_links: {}
   kube-scheduler:
     id: kube-scheduler
     description: Watches unscheduled Pods via kube-apiserver and assigns them to worker
       nodes.
     type: process
-    technology: service-mesh
+    technology: scheduler
     usage: business
+    used_as_client_by_human: false
+    out_of_scope: false
+    size: service
+    internet: false
+    machine: container
+    encryption: none
+    owner: null
+    confidentiality: confidential
+    integrity: critical
+    availability: critical
+    multi_tenant: false
+    redundant: false
+    custom_developed_parts: false
     data_assets_processed:
     - pod-workloads
+    data_assets_stored: []
+    data_formats_accepted:
+    - json
     communication_links:
       scheduler-to-apiserver:
         target: kube-apiserver
+        description: Pod watch and node-binding updates
         protocol: https
         authentication: client-certificate
+        authorization: technical-user
+        vpn: false
+        ip_filtered: false
+        readonly: false
+        usage: business
         data_assets_sent:
         - pod-workloads
         data_assets_received:
@@ -113,14 +204,36 @@ technical_assets:
     type: process
     technology: service-mesh
     usage: business
+    used_as_client_by_human: false
+    out_of_scope: false
+    size: service
+    internet: false
+    machine: container
+    encryption: none
+    owner: null
+    confidentiality: confidential
+    integrity: critical
+    availability: critical
+    multi_tenant: false
+    redundant: false
+    custom_developed_parts: false
     data_assets_processed:
     - cluster-state
     - pod-workloads
+    data_assets_stored: []
+    data_formats_accepted:
+    - json
     communication_links:
       kcm-to-apiserver:
         target: kube-apiserver
+        description: Reconciliation watch and status loop
         protocol: https
         authentication: client-certificate
+        authorization: technical-user
+        vpn: false
+        ip_filtered: false
+        readonly: false
+        usage: business
         data_assets_sent:
         - cluster-state
         data_assets_received:
@@ -131,29 +244,74 @@ technical_assets:
     type: process
     technology: service-mesh
     usage: business
+    used_as_client_by_human: false
+    out_of_scope: false
+    size: service
+    internet: false
+    machine: container
+    encryption: none
+    owner: null
+    confidentiality: confidential
+    integrity: critical
+    availability: critical
+    multi_tenant: false
+    redundant: false
+    custom_developed_parts: false
     data_assets_processed:
     - cluster-state
+    data_assets_stored: []
+    data_formats_accepted:
+    - json
     communication_links:
       ccm-to-apiserver:
         target: kube-apiserver
+        description: Cloud node/route reconciliation loop
         protocol: https
         authentication: client-certificate
+        authorization: technical-user
+        vpn: false
+        ip_filtered: false
+        readonly: false
+        usage: business
+        data_assets_sent: []
         data_assets_received:
         - cluster-state
   kubelet:
     id: kubelet
     description: Worker node agent managing pod lifecycle and container runtime calls.
     type: process
-    technology: daemon
+    technology: tool
     usage: business
+    used_as_client_by_human: false
+    out_of_scope: false
+    size: service
+    internet: false
+    machine: virtual
+    encryption: none
+    owner: null
+    confidentiality: confidential
+    integrity: critical
+    availability: critical
+    multi_tenant: false
+    redundant: false
+    custom_developed_parts: false
     data_assets_processed:
     - pod-workloads
     - cluster-secrets
+    data_assets_stored: []
+    data_formats_accepted:
+    - json
     communication_links:
       kubelet-to-apiserver:
         target: kube-apiserver
+        description: Node status and pod watch updates
         protocol: https
         authentication: client-certificate
+        authorization: technical-user
+        vpn: false
+        ip_filtered: false
+        readonly: false
+        usage: business
         data_assets_sent:
         - pod-workloads
         data_assets_received:
@@ -161,24 +319,54 @@ technical_assets:
         - cluster-secrets
       kubelet-to-cri:
         target: container-runtime
-        protocol: local-ipc
-        authentication: credentials-in-payload
+        description: Local gRPC IPC container launch via single-use token
+        protocol: inter-process-communication
+        authentication: token
+        authorization: technical-user
+        vpn: false
+        ip_filtered: false
+        readonly: false
+        usage: business
         data_assets_sent:
         - pod-workloads
         - cluster-secrets
+        data_assets_received: []
   kube-proxy:
     id: kube-proxy
     description: Node network proxy managing cluster service VIP and Pod routing.
     type: process
     technology: reverse-proxy
     usage: business
+    used_as_client_by_human: false
+    out_of_scope: false
+    size: service
+    internet: false
+    machine: container
+    encryption: none
+    owner: null
+    confidentiality: confidential
+    integrity: critical
+    availability: critical
+    multi_tenant: false
+    redundant: false
+    custom_developed_parts: false
     data_assets_processed:
     - cluster-state
+    data_assets_stored: []
+    data_formats_accepted:
+    - json
     communication_links:
       kubeproxy-to-apiserver:
         target: kube-apiserver
+        description: Service/endpoint watch stream
         protocol: https
         authentication: client-certificate
+        authorization: technical-user
+        vpn: false
+        ip_filtered: false
+        readonly: false
+        usage: business
+        data_assets_sent: []
         data_assets_received:
         - cluster-state
   container-runtime:
@@ -187,9 +375,25 @@ technical_assets:
     type: process
     technology: container-platform
     usage: business
+    used_as_client_by_human: false
+    out_of_scope: false
+    size: service
+    internet: false
+    machine: virtual
+    encryption: none
+    owner: null
+    confidentiality: confidential
+    integrity: critical
+    availability: critical
+    multi_tenant: false
+    redundant: false
+    custom_developed_parts: false
     data_assets_processed:
     - pod-workloads
     - cluster-secrets
+    data_assets_stored: []
+    data_formats_accepted:
+    - json
     communication_links: {}
 trust_boundaries:
   external-client-zone:
@@ -198,6 +402,7 @@ trust_boundaries:
     type: network-cloud-provider
     technical_assets_inside:
     - kubectl-client
+    trust_boundaries_nested: []
   master-control-plane-zone:
     id: master-control-plane-zone
     description: Kubernetes Master / Control Plane trust zone.
@@ -208,6 +413,7 @@ trust_boundaries:
     - kube-scheduler
     - kube-controller-manager
     - cloud-controller-manager
+    trust_boundaries_nested: []
   worker-node-zone:
     id: worker-node-zone
     description: Worker node zone running node agents and pod runtimes.
@@ -216,4 +422,5 @@ trust_boundaries:
     - kubelet
     - kube-proxy
     - container-runtime
+    trust_boundaries_nested: []
 shared_runtimes: {}

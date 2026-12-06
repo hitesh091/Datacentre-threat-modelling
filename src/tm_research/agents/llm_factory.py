@@ -54,6 +54,8 @@ TModel = TypeVar("TModel", bound=BaseModel)
 MODEL_PRICING_PER_1M: dict[str, tuple[float, float]] = {
     "gemini-3.8-flash": (0.75, 3.75),
     "gemini-4-hydrogen": (1.50, 7.50),
+    "gemini-2.5-flash": (0.30, 2.50),
+    "gemini-2.5-pro": (1.25, 10.00),
 }
 
 
@@ -180,10 +182,17 @@ class GeminiCLIChatModel(BaseChatModel):
                 "or switch TM_PROVIDER=google_ai_studio with GEMINI_API_KEY."
             )
         prompt_text = _messages_to_text(messages)
-        cmd = [exe, "-m", self.model_name, "-p", prompt_text, "--output-format", "json"]
+        # Avoid Windows cmd.exe 8191-char command-line truncation by piping long prompts via stdin
+        if len(prompt_text) > 7000:
+            cmd = [exe, "-m", self.model_name, "-p", "Follow the instructions and input provided on stdin.", "--output-format", "json"]
+            stdin_payload: Optional[str] = prompt_text
+        else:
+            cmd = [exe, "-m", self.model_name, "-p", prompt_text, "--output-format", "json"]
+            stdin_payload = None
         t0 = time.monotonic()
         proc = subprocess.run(
             cmd,
+            input=stdin_payload,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -240,14 +249,20 @@ class _TrackerCallback(BaseCallbackHandler):
                 um = getattr(msg, "usage_metadata", None) or {}
                 in_tok += int(um.get("input_tokens", 0))
                 out_tok += int(um.get("output_tokens", 0))
-        self.tracker.record(
-            experiment=self.experiment,
-            setup=self.setup,
-            model=self.model_name,
-            input_tokens=in_tok,
-            output_tokens=out_tok,
-            latency_s=latency,
-        )
+                if not um:
+                    rm = getattr(msg, "response_metadata", None) or {}
+                    tu = rm.get("token_usage") or rm.get("usage_metadata") or {}
+                    in_tok += int(tu.get("prompt_tokens", tu.get("prompt_token_count", 0)))
+                    out_tok += int(tu.get("completion_tokens", tu.get("candidates_token_count", 0)))
+        if in_tok > 0 or out_tok > 0:
+            self.tracker.record(
+                experiment=self.experiment,
+                setup=self.setup,
+                model=self.model_name,
+                input_tokens=in_tok,
+                output_tokens=out_tok,
+                latency_s=latency,
+            )
 
 
 def build_chat_model(
@@ -333,6 +348,7 @@ def invoke_structured(
     cb = _TrackerCallback(tracker, experiment, setup, model_name)
 
     if not isinstance(llm, GeminiCLIChatModel):
+        calls_before = len(tracker.calls)
         try:
             structured_llm = llm.with_structured_output(schema)
             rate_limiter.wait()
@@ -343,7 +359,7 @@ def invoke_structured(
             )
             if isinstance(parsed, schema):
                 # Ensure telemetry is logged even if structured wrapper omits usage metadata
-                if not any(c.experiment == experiment and c.setup == setup for c in tracker.calls[-1:]):
+                if len(tracker.calls) == calls_before:
                     tracker.record(
                         experiment=experiment,
                         setup=setup,
@@ -365,11 +381,11 @@ def invoke_structured(
         f"```json\n{schema_json}\n```"
     )
     messages: list[BaseMessage] = [SystemMessage(content=json_sys), HumanMessage(content=user_prompt)]
+    calls_before = len(tracker.calls)
     t0 = time.monotonic()
     reply = _invoke_with_backoff(llm, messages, rate_limiter, callbacks=[cb])
     raw_text = reply.content if isinstance(reply.content, str) else json.dumps(reply.content)
-    um = getattr(reply, "usage_metadata", None) or {}
-    if not um.get("input_tokens"):
+    if len(tracker.calls) == calls_before:
         tracker.record(
             experiment=experiment,
             setup=setup,
@@ -387,6 +403,8 @@ def invoke_structured(
             f"Original output:\n{raw_text[:4000]}\n\n"
             "Fix and return ONLY valid JSON matching the schema."
         )
+        calls_before_repair = len(tracker.calls)
+        t_rep = time.monotonic()
         reply2 = _invoke_with_backoff(
             llm,
             [SystemMessage(content=json_sys), HumanMessage(content=repair_prompt)],
@@ -394,4 +412,13 @@ def invoke_structured(
             callbacks=[cb],
         )
         raw2 = reply2.content if isinstance(reply2.content, str) else json.dumps(reply2.content)
+        if len(tracker.calls) == calls_before_repair:
+            tracker.record(
+                experiment=experiment,
+                setup=setup,
+                model=model_name,
+                input_tokens=max(1, (len(json_sys) + len(repair_prompt)) // 4),
+                output_tokens=max(1, len(raw2) // 4),
+                latency_s=time.monotonic() - t_rep,
+            )
         return schema.model_validate_json(_extract_json_block(raw2))

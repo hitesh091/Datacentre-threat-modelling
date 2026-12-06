@@ -41,7 +41,7 @@ from pathlib import Path
 from typing import Any, Literal, TypedDict
 
 import yaml
-from langgraph.graph import END, START, StateGraph
+from tm_research.agents.graph_compat import END, START, StateGraph
 
 from tm_research.agents.llm_factory import RateLimiter, UsageTracker, build_chat_model, invoke_structured
 from tm_research.eval.metrics import normalize_id, score_threagile_against_ground_truth, validate_threagile_model
@@ -68,6 +68,7 @@ def _plan_to_threagile_dict(plan: ThreagileModelPlan) -> dict[str, Any]:
             "id": did,
             "description": da.description or da.title,
             "usage": da.usage,
+            "quantity": da.quantity,
             "confidentiality": da.confidentiality,
             "integrity": da.integrity,
             "availability": da.availability,
@@ -81,9 +82,14 @@ def _plan_to_threagile_dict(plan: ThreagileModelPlan) -> dict[str, Any]:
             lid = normalize_id(ln.id or f"{tid}-to-{ln.target}")
             links[lid] = {
                 "target": normalize_id(ln.target),
+                "description": ln.title or lid,
                 "protocol": ln.protocol,
                 "authentication": ln.authentication,
                 "authorization": ln.authorization,
+                "vpn": False,
+                "ip_filtered": False,
+                "readonly": False,
+                "usage": ln.usage,
                 "data_assets_sent": [normalize_id(x) for x in ln.data_assets_sent],
                 "data_assets_received": [normalize_id(x) for x in ln.data_assets_received],
             }
@@ -92,9 +98,23 @@ def _plan_to_threagile_dict(plan: ThreagileModelPlan) -> dict[str, Any]:
             "description": ta.description or ta.title,
             "type": ta.type,
             "technology": ta.technology,
-            "usage": "business",
+            "usage": ta.usage,
+            "used_as_client_by_human": ta.type == "external-entity",
+            "out_of_scope": False,
+            "size": ta.size,
+            "internet": ta.internet,
+            "machine": ta.machine,
+            "encryption": "none",
+            "owner": None,
+            "confidentiality": "confidential",
+            "integrity": "critical",
+            "availability": "critical",
+            "multi_tenant": False,
+            "redundant": False,
+            "custom_developed_parts": False,
             "data_assets_processed": [normalize_id(x) for x in ta.data_assets_processed],
             "data_assets_stored": [normalize_id(x) for x in ta.data_assets_stored],
+            "data_formats_accepted": ["json"],
             "communication_links": links,
         }
 
@@ -106,6 +126,7 @@ def _plan_to_threagile_dict(plan: ThreagileModelPlan) -> dict[str, Any]:
             "description": tb.description or tb.title,
             "type": tb.type,
             "technical_assets_inside": [normalize_id(x) for x in tb.technical_assets_inside],
+            "trust_boundaries_nested": [],
         }
 
     return {
@@ -138,9 +159,12 @@ def build_exp3_graph(
             "and network/execution trust boundaries. Do NOT include physical buildings, walls, mantraps, HVAC, or human personnel "
             "as technical_assets or trust_boundaries—list those excluded physical/human items in `excluded_physical_or_human_entities`. "
             "Ensure every communication link target matches a technical_asset id, every data_asset reference exists in `data_assets`, "
-            "and every `trust_boundary.type` uses one of the allowed Threagile enum values."
+            "and use valid Threagile schema enums (`technology` from web-service-rest, database, gateway, cli, service-mesh, "
+            "container-platform, scheduler, ai, hsm, vault, tool, application-server, reverse-proxy; `protocol` from https, http, "
+            "binary-encrypted, inter-process-communication, local-file-access, ssh-tunnel; `trust_boundary.type` from network-on-prem, "
+            "network-cloud-provider, network-policy-namespace-isolation, execution-environment, network-virtual-lan)."
         )
-        usr_p = f"System: {state['system_name']}\n\nDocumentation:\n{state['docs'][:17000]}"
+        usr_p = f"System: {state['system_name']}\n\nDocumentation:\n{state['docs'][:60000]}"
         plan = invoke_structured(
             llm,
             ThreagileModelPlan,
@@ -169,7 +193,7 @@ def build_exp3_graph(
         usr_p = (
             f"Validation Errors: {json.dumps(val['errors'])}\n"
             f"Validation Warnings: {json.dumps(val['warnings'])}\n\n"
-            f"Current Plan:\n{json.dumps(state['plan'], indent=2)[:14000]}"
+            f"Current Plan:\n{json.dumps(state['plan'], indent=2)[:40000]}"
         )
         fixed = invoke_structured(
             llm,

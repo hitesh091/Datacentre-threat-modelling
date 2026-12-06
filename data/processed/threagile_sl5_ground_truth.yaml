@@ -14,6 +14,7 @@ data_assets:
     description: Frontier AI model parameters stored and processed solely inside Weight
       Enclaves.
     usage: business
+    quantity: very-many
     confidentiality: strictly-confidential
     integrity: mission-critical
     availability: mission-critical
@@ -22,6 +23,7 @@ data_assets:
     description: Curated training datasets transferred across quarantine review into
       SL5 Network.
     usage: business
+    quantity: very-many
     confidentiality: confidential
     integrity: mission-critical
     availability: critical
@@ -30,6 +32,7 @@ data_assets:
     description: HSM/accelerator root-of-trust and post-quantum inter-facility encryption
       keys.
     usage: devops
+    quantity: very-few
     confidentiality: strictly-confidential
     integrity: mission-critical
     availability: critical
@@ -38,6 +41,7 @@ data_assets:
     description: Cryptographically signed training and inference binaries approved
       for Weight Enclave execution.
     usage: devops
+    quantity: few
     confidentiality: restricted
     integrity: mission-critical
     availability: critical
@@ -49,17 +53,41 @@ technical_assets:
     type: external-entity
     technology: gateway
     usage: devops
+    used_as_client_by_human: true
+    out_of_scope: false
+    size: service
+    internet: false
+    machine: physical
+    encryption: none
+    owner: null
+    confidentiality: confidential
+    integrity: critical
+    availability: critical
+    multi_tenant: false
+    redundant: false
+    custom_developed_parts: false
     data_assets_processed:
     - training-datasets
     - signed-ml-code
+    data_assets_stored: []
+    data_formats_accepted:
+    - json
     communication_links:
       airgap-media-import:
         target: quarantine-review-service
-        protocol: physical-media-import
-        authentication: two-person-dual-auth
+        description: Offline physical-media import across air-gap with two-person
+          dual authorization
+        protocol: local-file-access
+        authentication: two-factor
+        authorization: technical-user
+        vpn: false
+        ip_filtered: false
+        readonly: false
+        usage: devops
         data_assets_sent:
         - training-datasets
         - signed-ml-code
+        data_assets_received: []
   quarantine-review-service:
     id: quarantine-review-service
     description: Air-gapped inspection and malware/adversarial-content scanning gateway
@@ -67,40 +95,93 @@ technical_assets:
     type: process
     technology: gateway
     usage: devops
+    used_as_client_by_human: false
+    out_of_scope: false
+    size: service
+    internet: false
+    machine: physical
+    encryption: none
+    owner: null
+    confidentiality: confidential
+    integrity: critical
+    availability: critical
+    multi_tenant: false
+    redundant: false
+    custom_developed_parts: false
     data_assets_processed:
     - training-datasets
     - signed-ml-code
+    data_assets_stored: []
+    data_formats_accepted:
+    - json
     communication_links:
       quarantine-to-rd-cluster:
         target: sl5-rd-compute
+        description: Screened dataset and signed-code promotion into SL5 R&D compute
         protocol: https
         authentication: client-certificate
+        authorization: technical-user
+        vpn: false
+        ip_filtered: false
+        readonly: false
+        usage: devops
         data_assets_sent:
         - training-datasets
         - signed-ml-code
+        data_assets_received: []
   sl5-rd-compute:
     id: sl5-rd-compute
     description: Confined R&D cluster in broader SL5 Network outside Weight Enclaves.
     type: process
-    technology: compute-cluster
+    technology: application-server
     usage: business
+    used_as_client_by_human: false
+    out_of_scope: false
+    size: service
+    internet: false
+    machine: physical
+    encryption: none
+    owner: null
+    confidentiality: confidential
+    integrity: critical
+    availability: critical
+    multi_tenant: false
+    redundant: false
+    custom_developed_parts: false
     data_assets_processed:
     - training-datasets
     - signed-ml-code
+    data_assets_stored: []
+    data_formats_accepted:
+    - json
     communication_links:
       rd-to-enclave-guard:
         target: enclave-bandwidth-guard
+        description: Signed-job and dataset submission through dual-auth enclave guard
         protocol: https
-        authentication: two-person-dual-auth
+        authentication: two-factor
+        authorization: technical-user
+        vpn: false
+        ip_filtered: false
+        readonly: false
+        usage: business
         data_assets_sent:
         - signed-ml-code
         - training-datasets
+        data_assets_received: []
       site-to-site-encryptor:
         target: remote-sl5-office-gateway
-        protocol: ipsec-dual-inline-pqc
+        description: Inter-facility tunnel protected by dual inline post-quantum encryptors
+        protocol: binary-encrypted
         authentication: client-certificate
+        authorization: technical-user
+        vpn: false
+        ip_filtered: false
+        readonly: false
+        usage: business
         data_assets_sent:
         - signed-ml-code
+        data_assets_received: []
   remote-sl5-office-gateway:
     id: remote-sl5-office-gateway
     description: Remote SL5 office Red Zone terminal connected via dual inline post-quantum
@@ -108,8 +189,24 @@ technical_assets:
     type: process
     technology: gateway
     usage: business
+    used_as_client_by_human: false
+    out_of_scope: false
+    size: service
+    internet: false
+    machine: physical
+    encryption: none
+    owner: null
+    confidentiality: confidential
+    integrity: critical
+    availability: critical
+    multi_tenant: false
+    redundant: false
+    custom_developed_parts: false
     data_assets_processed:
     - signed-ml-code
+    data_assets_stored: []
+    data_formats_accepted:
+    - json
     communication_links: {}
   enclave-bandwidth-guard:
     id: enclave-bandwidth-guard
@@ -118,33 +215,79 @@ technical_assets:
     type: process
     technology: gateway
     usage: devops
+    used_as_client_by_human: false
+    out_of_scope: false
+    size: service
+    internet: false
+    machine: physical
+    encryption: none
+    owner: null
+    confidentiality: confidential
+    integrity: critical
+    availability: critical
+    multi_tenant: false
+    redundant: false
+    custom_developed_parts: false
     data_assets_processed:
     - signed-ml-code
     - training-datasets
+    data_assets_stored: []
+    data_formats_accepted:
+    - json
     communication_links:
       guard-to-accelerators:
         target: weight-enclave-accelerators
-        protocol: encrypted-fabric
-        authentication: hardware-attestation
+        description: Hardware-attested encrypted fabric inside Weight Enclave
+        protocol: binary-encrypted
+        authentication: client-certificate
+        authorization: technical-user
+        vpn: false
+        ip_filtered: false
+        readonly: false
+        usage: devops
         data_assets_sent:
         - signed-ml-code
         - training-datasets
+        data_assets_received: []
   weight-enclave-accelerators:
     id: weight-enclave-accelerators
     description: Hardened AI accelerators with integrated root-of-trust, device-controlled
       memory isolation, and interconnect encryption.
     type: process
-    technology: compute-cluster
+    technology: ai
     usage: business
+    used_as_client_by_human: false
+    out_of_scope: false
+    size: service
+    internet: false
+    machine: physical
+    encryption: none
+    owner: null
+    confidentiality: confidential
+    integrity: critical
+    availability: critical
+    multi_tenant: false
+    redundant: false
+    custom_developed_parts: false
     data_assets_processed:
     - covered-model-weights
     - cryptographic-keys
     - signed-ml-code
+    data_assets_stored: []
+    data_formats_accepted:
+    - json
     communication_links:
       accelerators-to-weight-store:
         target: weight-enclave-storage
-        protocol: encrypted-fabric
-        authentication: hardware-attestation
+        description: Encrypted accelerator-to-checkpoint storage fabric with hardware
+          attestation
+        protocol: binary-encrypted
+        authentication: client-certificate
+        authorization: technical-user
+        vpn: false
+        ip_filtered: false
+        readonly: false
+        usage: business
         data_assets_sent:
         - covered-model-weights
         data_assets_received:
@@ -157,9 +300,25 @@ technical_assets:
     type: datastore
     technology: database
     usage: business
+    used_as_client_by_human: false
+    out_of_scope: false
+    size: service
+    internet: false
+    machine: physical
+    encryption: none
+    owner: null
+    confidentiality: confidential
+    integrity: critical
+    availability: critical
+    multi_tenant: false
+    redundant: false
+    custom_developed_parts: false
+    data_assets_processed: []
     data_assets_stored:
     - covered-model-weights
     - cryptographic-keys
+    data_formats_accepted:
+    - json
     communication_links: {}
 trust_boundaries:
   black-zone:
@@ -168,6 +327,7 @@ trust_boundaries:
     type: network-on-prem
     technical_assets_inside:
     - black-zone-ingress-gateway
+    trust_boundaries_nested: []
   sl5-network-zone:
     id: sl5-network-zone
     description: Air-gapped SL5 Red Zone network hosting R&D operations and inter-facility
@@ -177,6 +337,7 @@ trust_boundaries:
     - quarantine-review-service
     - sl5-rd-compute
     - remote-sl5-office-gateway
+    trust_boundaries_nested: []
   weight-enclave-zone:
     id: weight-enclave-zone
     description: Single-facility isolated Weight Enclave running allow-by-exception
@@ -186,4 +347,5 @@ trust_boundaries:
     - enclave-bandwidth-guard
     - weight-enclave-accelerators
     - weight-enclave-storage
+    trust_boundaries_nested: []
 shared_runtimes: {}

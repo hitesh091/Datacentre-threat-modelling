@@ -46,11 +46,11 @@ import json
 from pathlib import Path
 from typing import Any, Literal, TypedDict
 
-from langgraph.graph import END, START, StateGraph
+from tm_research.agents.graph_compat import END, START, StateGraph
 
 from tm_research.agents.llm_factory import RateLimiter, UsageTracker, build_chat_model, invoke_structured
 from tm_research.eval.metrics import compute_fleiss_kappa, compute_pairwise_jaccard, match_predictions_to_reference
-from tm_research.schemas import ThreatEntry, ThreatModelReport
+from tm_research.schemas import ThreatEntry, ThreatModelReport, ThreatReviewCritique
 
 
 class Exp1State(TypedDict):
@@ -58,7 +58,7 @@ class Exp1State(TypedDict):
     setup_name: str
     model_name: str
     draft_threats: list[dict[str, Any]]
-    review_critique: str
+    review_critique: dict[str, Any]
     revision_count: int
     final_report: dict[str, Any]
 
@@ -76,7 +76,7 @@ def _run_single_prompt_node(
         "threats in the described system. Focus strictly on realistic system threats."
     )
     user_prompt = (
-        f"System Architecture Documentation:\n\n{state['arch_docs'][:18000]}\n\n"
+        f"System Architecture Documentation:\n\n{state['arch_docs'][:60000]}\n\n"
         "Produce 15-22 distinct, non-overlapping threats covering system-wide defaults and all core components."
     )
     res = invoke_structured(
@@ -105,12 +105,13 @@ def _stride_control_plane_node(
 ) -> dict[str, Any]:
     sys_prompt = (
         "You are executing Pass 1 of a STRIDE checklist audit focusing on System-Wide Defaults and "
-        "Control-Plane Components (kube-apiserver, etcd, kube-scheduler, controller managers). "
+        "Control-Plane Components described in the system documentation. "
         "Check Spoofing, Tampering, Repudiation, Information Disclosure, Denial of Service, Elevation of Privilege."
     )
     user_prompt = (
-        f"System Architecture Documentation:\n\n{state['arch_docs'][:18000]}\n\n"
-        "List 10-14 high-signal threats covering defaults (TLS, HTTP, encryption at rest, audit logs, scheduling DoS, controller least privilege)."
+        f"System Architecture Documentation:\n\n{state['arch_docs'][:60000]}\n\n"
+        "List 10-14 high-signal threats covering system-wide defaults, transport/storage cryptography, "
+        "authentication, auditability, resource-exhaustion DoS, and control-plane privilege separation."
     )
     res = invoke_structured(
         llm,
@@ -134,15 +135,15 @@ def _stride_worker_node(
     rate_limiter: RateLimiter,
 ) -> dict[str, Any]:
     sys_prompt = (
-        "You are executing Pass 2 of a STRIDE checklist audit focusing on Worker-Node & Runtime Components "
-        "(kubelet, kube-proxy, Container Runtime, IPC sockets, bootstrap certs, networking, secret exposure). "
-        "Avoid duplicating threats already found in Pass 1."
+        "You are executing Pass 2 of a STRIDE checklist audit focusing on Worker-Node, Runtime, and IPC Components "
+        "described in the system documentation. Avoid duplicating threats already found in Pass 1."
     )
     existing = json.dumps([t["title"] for t in state.get("draft_threats", [])])
     user_prompt = (
         f"Already identified Pass 1 titles: {existing}\n\n"
-        f"System Architecture Documentation:\n\n{state['arch_docs'][:18000]}\n\n"
-        "List 8-12 additional threats across worker nodes, IPC, logging/env secret exposure, and cluster-wide policies."
+        f"System Architecture Documentation:\n\n{state['arch_docs'][:60000]}\n\n"
+        "List 8-12 additional threats across worker components, node-to-control-plane trust boundaries, "
+        "local IPC, credential handling, and routing/runtime interfaces."
     )
     res = invoke_structured(
         llm,
@@ -175,17 +176,48 @@ def _reviewer_node(
     rate_limiter: RateLimiter,
 ) -> dict[str, Any]:
     sys_prompt = (
-        "You are a skeptical Senior Security Auditor reviewing a draft threat model. "
-        "Check for missing default-configuration threats (e.g., silent policy non-enforcement, cleartext HTTP, "
-        "unencrypted secrets at rest, missing audit logs, unauthenticated node ports, weak IPC tokens, Pod IP race conditions) "
-        "and flag any overly generic or physically impossible threats."
+        "You are a skeptical Senior Security Auditor critiquing a draft threat model without rewriting it yourself. "
+        "Check for missing component coverage, unexamined default configurations, implicit trust assumptions, "
+        "concurrency/timing hazards, silent enforcement gaps, and overly generic or unsupported draft threats."
     )
-    draft_summary = json.dumps(state["draft_threats"], indent=2)[:12000]
+    draft_summary = json.dumps(state["draft_threats"], indent=2)[:40000]
     user_prompt = (
-        f"System Architecture:\n{state['arch_docs'][:8000]}\n\n"
+        f"System Architecture:\n{state['arch_docs'][:60000]}\n\n"
         f"Draft Threats:\n{draft_summary}\n\n"
-        "Return a refined ThreatModelReport keeping valid draft threats, removing invalid/hallucinated ones, "
-        "and adding any missing subtle default/timing/cryptographic threats in `threats`, plus critique notes in `reviewer_notes`."
+        "Return a structured ThreatReviewCritique flagging unsupported/duplicate draft IDs, missing architectural areas, "
+        "critique notes, and whether revision is required."
+    )
+    crit = invoke_structured(
+        llm,
+        ThreatReviewCritique,
+        sys_prompt,
+        user_prompt,
+        tracker=tracker,
+        rate_limiter=rate_limiter,
+        experiment="exp1",
+        setup=state["setup_name"],
+        model_name=state["model_name"],
+    )
+    return {"review_critique": crit.model_dump()}
+
+
+def _refiner_node(
+    state: Exp1State,
+    *,
+    llm: Any,
+    tracker: UsageTracker,
+    rate_limiter: RateLimiter,
+) -> dict[str, Any]:
+    sys_prompt = (
+        "You are refining a draft defensive threat model using an independent Senior Security Auditor's critique. "
+        "Remove unsupported or duplicated items flagged by the critique, keep valid draft threats, and address "
+        "each missing architectural area grounded strictly in the system documentation."
+    )
+    user_prompt = (
+        f"System Architecture:\n{state['arch_docs'][:60000]}\n\n"
+        f"Draft Threats:\n{json.dumps(state['draft_threats'], indent=2)[:40000]}\n\n"
+        f"Reviewer Critique:\n{json.dumps(state.get('review_critique', {}), indent=2)}\n\n"
+        "Return the refined ThreatModelReport with critique notes preserved in `reviewer_notes`."
     )
     res = invoke_structured(
         llm,
@@ -200,15 +232,15 @@ def _reviewer_node(
     )
     return {
         "draft_threats": [t.model_dump() for t in res.threats],
-        "review_critique": "; ".join(res.reviewer_notes),
         "revision_count": state.get("revision_count", 0) + 1,
         "final_report": res.model_dump(),
     }
 
 
 def _should_refine(state: Exp1State) -> Literal["refine", "done"]:
-    # Allow exactly one refinement cycle when the reviewer flagged additions or few threats remain
-    if state.get("revision_count", 0) < 1:
+    crit = state.get("review_critique") or {}
+    needs_rev = bool(crit.get("needs_revision", False)) or bool(crit.get("missing_threat_areas"))
+    if needs_rev and state.get("revision_count", 0) < 1:
         return "refine"
     return "done"
 
@@ -254,9 +286,14 @@ def build_exp1_graph(
             "reviewer",
             lambda s: _reviewer_node(s, llm=llm, tracker=tracker, rate_limiter=rate_limiter),
         )
+        graph.add_node(
+            "refiner",
+            lambda s: _refiner_node(s, llm=llm, tracker=tracker, rate_limiter=rate_limiter),
+        )
         graph.add_edge(START, "generator")
         graph.add_edge("generator", "reviewer")
-        graph.add_conditional_edges("reviewer", _should_refine, {"refine": "reviewer", "done": END})
+        graph.add_conditional_edges("reviewer", _should_refine, {"refine": "refiner", "done": END})
+        graph.add_edge("refiner", END)
     else:
         raise ValueError(f"Unknown setup_name: {setup_name}")
 
@@ -312,7 +349,7 @@ def run_exp1(
                         "setup_name": setup,
                         "model_name": model_name,
                         "draft_threats": [],
-                        "review_critique": "",
+                        "review_critique": {},
                         "revision_count": 0,
                         "final_report": {},
                     }

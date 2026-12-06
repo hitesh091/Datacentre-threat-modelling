@@ -149,6 +149,7 @@ class DryRunStubLLM(BaseChatModel):
 
     model_id: str
     _exp1_counter: int = PrivateAttr(default=0)
+    _exp1_refine_counter: int = PrivateAttr(default=0)
     _exec_log: list[str] = PrivateAttr(default_factory=list)
 
     @property
@@ -220,9 +221,11 @@ class DryRunStubLLM(BaseChatModel):
             )
             return {"system_name": "Kubernetes v1.13.4", "setup_name": "stride_checklist", "threats": threats, "reviewer_notes": ["Pass 2 Worker/Runtime sweep"]}
 
-        if "Senior Security Auditor" in sys_msg:
+        if "refining a draft" in sys_msg:
+            self._exp1_refine_counter += 1
+            ref_jitter = self._exp1_refine_counter % 3
             idxs = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 16] if h else [0, 1, 2, 4, 6, 7, 9, 11, 13, 14, 16]
-            if jitter == 2:
+            if ref_jitter == 2:
                 idxs = idxs[:-1]
             threats = [K8S_THREAT_BANK[i] for i in idxs]
             threats.append(
@@ -245,6 +248,14 @@ class DryRunStubLLM(BaseChatModel):
                     }
                 )
             return {"system_name": "Kubernetes v1.13.4", "setup_name": "generator_reviewer", "threats": threats, "reviewer_notes": ["Added missing default TLS/WAL/Pod-IP race threats and pruned duplicate titles."]}
+
+        if "Senior Security Auditor" in sys_msg:
+            return {
+                "unsupported_threat_ids": [],
+                "missing_threat_areas": ["Default TLS/WAL integrity", "Unauthenticated ports & Pod IP churn"],
+                "critique_notes": ["Draft overlooks subtle defaults and concurrency boundaries; revise once."],
+                "needs_revision": True,
+            }
 
         # single_prompt or generator draft
         idxs = [1, 2, 4, 7, 9, 10, 13, 14] if h else [1, 4, 7, 9, 13]
@@ -312,47 +323,78 @@ class DryRunStubLLM(BaseChatModel):
                 ]
             }
         if "Step 4" in sys_msg:
-            # Mix genuine no-broken-part system-theoretic interactions + 3 scenarios overlapping STRIDE
             scenarios = [
-                {"scenario_id": "LS-01", "uca_id": "UCA-01", "causal_pathway": "Composition of individually authorized low-rate evaluation outputs resets stateless per-minute bandwidth window without triggering an alert, leaking weights across days while every component works per spec.", "attack_stream": "Cross-Stream (Network + Machine)", "non_component_failure_interaction": True, "missed_by_component_stride": True, "defensive_requirement": "Maintain persistent cumulative entropy budget tied to signed model hashes."},
-                {"scenario_id": "LS-02", "uca_id": "UCA-04", "causal_pathway": "Asynchronous feedback lag between HR/CSO PM-12 risk downgrade and air-gapped enclave IAM creates a 72-hour window where an operator exercises valid two-person export before revocation propagates.", "attack_stream": "Cross-Stream (Personnel + Network)", "non_component_failure_interaction": True, "missed_by_component_stride": True, "defensive_requirement": "Force synchronous local token expiration and dual offline revocation lists at shift entry."},
-                {"scenario_id": "LS-03", "uca_id": "UCA-05", "causal_pathway": "Colluding cleared operators chain individually approved debug log exports across shifts, composing weight slices without violating any single software check.", "attack_stream": "Cross-Stream (Personnel + Network)", "non_component_failure_interaction": True, "missed_by_component_stride": True, "defensive_requirement": "Enforce rotating independent audit quorum + non-collusive random pairing (AC-3(2))."},
-                {"scenario_id": "LS-04", "uca_id": "UCA-03", "causal_pathway": "Time-of-check to time-of-use mismatch between static firmware attestation at boot and dynamically loaded RDMA fabric routing tables permits authorized memory copy to unattested peer.", "attack_stream": "Machine", "non_component_failure_interaction": True, "missed_by_component_stride": True, "defensive_requirement": "Bind runtime attestation continuous quotes to fabric key rotation."},
-                {"scenario_id": "LS-05", "uca_id": "UCA-09", "causal_pathway": "Validly signed benign evaluation code induces deterministic GPU power draw modulation observable across shared utility power lines despite zero software bug.", "attack_stream": "Cross-Stream (Machine + Physical)", "non_component_failure_interaction": True, "missed_by_component_stride": True, "defensive_requirement": "Combine ICD 705 power-line conditioning with deterministic job power smoothing."},
-                {"scenario_id": "LS-06", "uca_id": "UCA-10", "causal_pathway": "Out-of-order physical media reuse between confined R&D cluster and distributed gradient synchronization leaks cached checkpoint metadata across Red zones.", "attack_stream": "Cross-Stream (Physical + Network)", "non_component_failure_interaction": True, "missed_by_component_stride": True, "defensive_requirement": "Enforce hardware write-once optical media or cryptographic wipe attestation."},
-                {"scenario_id": "LS-07", "uca_id": "UCA-07", "causal_pathway": "Authorized maintenance contractor restores HVAC ducting without re-seating RF waveguide honeycomb gasket, degrading 100 dB TEMPEST attenuation with intact compute software.", "attack_stream": "Physical", "non_component_failure_interaction": True, "missed_by_component_stride": True, "defensive_requirement": "Mandate continuous automated RF seal sweep after every facility work order."},
-                {"scenario_id": "LS-08", "uca_id": "UCA-02", "causal_pathway": "Adversarial dataset samples pass Quarantine malware scanners as benign training inputs and trigger overfitted weight memorization extractable in downstream authorized evals.", "attack_stream": "Cross-Stream (Supply Chain + Network)", "non_component_failure_interaction": True, "missed_by_component_stride": True, "defensive_requirement": "Run differential privacy & canary memorization audits before R&D ingest."},
-                {"scenario_id": "LS-09", "uca_id": "UCA-06", "causal_pathway": "Tampering in sub-tier accelerator BMC firmware via valid vendor signature implants stealth hardware DMA reader violating supply-chain integrity.", "attack_stream": "Supply Chain", "non_component_failure_interaction": False, "missed_by_component_stride": False, "defensive_requirement": "Dual-vendor heterogeneous verification + SR-10 X-ray/destructive sampling."},
-                {"scenario_id": "LS-10", "uca_id": "UCA-08", "causal_pathway": "Spoofing or cryptographic key downgrade on dual inline PQC encryptors degrades inter-facility Red fiber confidentiality.", "attack_stream": "Network", "non_component_failure_interaction": False, "missed_by_component_stride": False, "defensive_requirement": "Enforce strict fail-closed tunnel policy when either Rule-of-Two encryptor drops."},
-                {"scenario_id": "LS-11", "uca_id": "UCA-01", "causal_pathway": "Malicious telemetry packets tamper with Quarantine Review Gateway buffer to elevate privilege and exfiltrate checkpoint shards.", "attack_stream": "Network", "non_component_failure_interaction": False, "missed_by_component_stride": False, "defensive_requirement": "Memory-safe parser isolation + strict egress filtering."},
+                {"scenario_id": "LS-01", "uca_id": "UCA-01", "causal_pathway": "Composition of individually authorized low-rate evaluation outputs resets stateless per-minute bandwidth window without triggering an alert, leaking weights across days while every component works per spec.", "attack_stream": "Cross-Stream (Network + Machine)", "non_component_failure_interaction": True, "non_component_failure_justification": "Bandwidth guard and eval runner obey per-minute spec; leakage emerges solely from stateless window composition.", "defensive_requirement": "Maintain persistent cumulative entropy budget tied to signed model hashes."},
+                {"scenario_id": "LS-02", "uca_id": "UCA-04", "causal_pathway": "Asynchronous feedback lag between HR/CSO PM-12 risk downgrade and air-gapped enclave IAM creates a 72-hour window where an operator exercises valid two-person export before revocation propagates.", "attack_stream": "Cross-Stream (Personnel + Network)", "non_component_failure_interaction": True, "non_component_failure_justification": "Each IAM and HR process operates within nominal sync SLA; vulnerability stems from cross-stream feedback delay.", "defensive_requirement": "Force synchronous local token expiration and dual offline revocation lists at shift entry."},
+                {"scenario_id": "LS-03", "uca_id": "UCA-05", "causal_pathway": "Colluding cleared operators chain individually approved debug log exports across shifts, composing weight slices without violating any single software check.", "attack_stream": "Cross-Stream (Personnel + Network)", "non_component_failure_interaction": True, "non_component_failure_justification": "Dual authorization checks pass on each export independently; hazard arises from cross-shift composition.", "defensive_requirement": "Enforce rotating independent audit quorum + non-collusive random pairing (AC-3(2))."},
+                {"scenario_id": "LS-04", "uca_id": "UCA-03", "causal_pathway": "Time-of-check to time-of-use mismatch between static firmware attestation at boot and dynamically loaded RDMA fabric routing tables permits authorized memory copy to unattested peer.", "attack_stream": "Machine", "non_component_failure_interaction": True, "non_component_failure_justification": "Boot verifier and RDMA loader each perform valid checks; ordering gap leaves unverified window.", "defensive_requirement": "Bind runtime attestation continuous quotes to fabric key rotation."},
+                {"scenario_id": "LS-05", "uca_id": "UCA-09", "causal_pathway": "Validly signed benign evaluation code induces deterministic GPU power draw modulation observable across shared utility power lines despite zero software bug.", "attack_stream": "Cross-Stream (Machine + Physical)", "non_component_failure_interaction": True, "non_component_failure_justification": "Signed job and power distribution run cleanly; side-channel leaks across Machine-Physical coupling.", "defensive_requirement": "Combine ICD 705 power-line conditioning with deterministic job power smoothing."},
+                {"scenario_id": "LS-06", "uca_id": "UCA-10", "causal_pathway": "Out-of-order physical media reuse between confined R&D cluster and distributed gradient synchronization leaks cached checkpoint metadata across Red zones.", "attack_stream": "Cross-Stream (Physical + Network)", "non_component_failure_interaction": True, "non_component_failure_justification": "Media scanner and cluster software work normally; procedural ordering across transfers causes leakage.", "defensive_requirement": "Enforce hardware write-once optical media or cryptographic wipe attestation."},
+                {"scenario_id": "LS-07", "uca_id": "UCA-07", "causal_pathway": "Authorized maintenance contractor restores HVAC ducting without re-seating RF waveguide honeycomb gasket, degrading 100 dB TEMPEST attenuation with intact compute software.", "attack_stream": "Physical", "non_component_failure_interaction": True, "non_component_failure_justification": "Compute stack and HVAC operate normally; maintenance sequence degrades physical barrier.", "defensive_requirement": "Mandate continuous automated RF seal sweep after every facility work order."},
+                {"scenario_id": "LS-08", "uca_id": "UCA-02", "causal_pathway": "Adversarial dataset samples pass Quarantine malware scanners as benign training inputs and trigger overfitted weight memorization extractable in downstream authorized evals.", "attack_stream": "Cross-Stream (Supply Chain + Network)", "non_component_failure_interaction": True, "non_component_failure_justification": "Malware scanner and training pipeline function normally; semantic poisoning spans data ingest and eval.", "defensive_requirement": "Run differential privacy & canary memorization audits before R&D ingest."},
+                {"scenario_id": "LS-09", "uca_id": "UCA-06", "causal_pathway": "Tampering in sub-tier accelerator BMC firmware via valid vendor signature implants stealth hardware DMA reader violating supply-chain integrity.", "attack_stream": "Supply Chain", "non_component_failure_interaction": False, "non_component_failure_justification": "Assumes compromised/malicious BMC firmware implant.", "defensive_requirement": "Dual-vendor heterogeneous verification + SR-10 X-ray/destructive sampling."},
+                {"scenario_id": "LS-10", "uca_id": "UCA-08", "causal_pathway": "Spoofing or cryptographic key downgrade on dual inline PQC encryptors degrades inter-facility Red fiber confidentiality.", "attack_stream": "Network", "non_component_failure_interaction": False, "non_component_failure_justification": "Assumes cryptographic negotiation fault or compromised key.", "defensive_requirement": "Enforce strict fail-closed tunnel policy when either Rule-of-Two encryptor drops."},
+                {"scenario_id": "LS-11", "uca_id": "UCA-01", "causal_pathway": "Malicious telemetry packets tamper with Quarantine Review Gateway buffer to elevate privilege and exfiltrate checkpoint shards.", "attack_stream": "Network", "non_component_failure_interaction": False, "non_component_failure_justification": "Assumes parser memory corruption bug inside gateway.", "defensive_requirement": "Memory-safe parser isolation + strict egress filtering."},
             ]
             if h:
                 scenarios.extend(
                     [
-                        {"scenario_id": "LS-12", "uca_id": "UCA-03", "causal_pathway": "Uncoordinated clock drift between hardware HSM key scheduler and PQC encryptor rotation leaves stale session key valid across shifts with zero faulty code.", "attack_stream": "Cross-Stream (Machine + Network)", "non_component_failure_interaction": True, "missed_by_component_stride": True, "defensive_requirement": "Synchronize key epoch fences via isolated dual-redundant IEEE 1588 clock inside Red Zone."},
-                        {"scenario_id": "LS-13", "uca_id": "UCA-05", "causal_pathway": "Process model mismatch: R&D scheduler believes job is confined telemetry, while Enclave treats job as high-throughput model evaluation.", "attack_stream": "Cross-Stream (Network + Machine)", "non_component_failure_interaction": True, "missed_by_component_stride": True, "defensive_requirement": "Cryptographically sign workload tier labels from source approval through enclave runtime."},
+                        {"scenario_id": "LS-12", "uca_id": "UCA-03", "causal_pathway": "Uncoordinated clock drift between hardware HSM key scheduler and PQC encryptor rotation leaves stale session key valid across shifts with zero faulty code.", "attack_stream": "Cross-Stream (Machine + Network)", "non_component_failure_interaction": True, "non_component_failure_justification": "HSM and encryptor operate within local clock tolerance; uncoordinated epoch drift breaks security invariant.", "defensive_requirement": "Synchronize key epoch fences via isolated dual-redundant IEEE 1588 clock inside Red Zone."},
+                        {"scenario_id": "LS-13", "uca_id": "UCA-05", "causal_pathway": "Process model mismatch: R&D scheduler believes job is confined telemetry, while Enclave treats job as high-throughput model evaluation.", "attack_stream": "Cross-Stream (Network + Machine)", "non_component_failure_interaction": True, "non_component_failure_justification": "Both controllers behave per local policy; mismatched workload metadata causes unsafe authorization.", "defensive_requirement": "Cryptographically sign workload tier labels from source approval through enclave runtime."},
                     ]
                 )
             return {"loss_scenarios": scenarios}
 
-        # STRIDE baseline
-        stride_threats = [
-            {"threat_id": "S-01", "title": "Spoofing inter-facility dual inline PQC encryptor peers", "component": "Dual Inline PQC Encryptors", "stride_category": "Spoofing", "description": "Network attacker attempts key downgrade or spoofing against encrypted site-to-site tunnel."},
-            {"threat_id": "S-02", "title": "Tampering with Quarantine Review Gateway parsers", "component": "Quarantine Review Gateway", "stride_category": "Tampering", "description": "Crafted dataset package tampers with quarantine gateway buffer to gain privilege."},
-            {"threat_id": "S-03", "title": "Repudiation of Weight Enclave checkpoint exports", "component": "Enclave Audit Log", "stride_category": "Repudiation", "description": "Privileged admin clears local audit entries after transferring physical media."},
-            {"threat_id": "S-04", "title": "Information Disclosure via unencrypted checkpoint backup", "component": "Weight Enclave Storage", "stride_category": "Information Disclosure", "description": "Weak storage key exposure discloses model weight shards on disk."},
-            {"threat_id": "S-05", "title": "Denial of Service saturating Quarantine Review scans", "component": "Quarantine Review Gateway", "stride_category": "Denial of Service", "description": "Flooding quarantine queue exhausts R&D ingest availability."},
-            {"threat_id": "S-06", "title": "Elevation of Privilege in R&D container runtime", "component": "SL5 R&D Cluster", "stride_category": "Elevation of Privilege", "description": "Malicious researcher escapes sandbox to access orchestration APIs."},
+        if "impartial security evaluator" in sys_msg:
+            comparisons = [
+                {"scenario_id": "LS-01", "equivalent_stride_threat_ids": [], "rationale": "Cross-shift stateful composition missed by component STRIDE."},
+                {"scenario_id": "LS-02", "equivalent_stride_threat_ids": [], "rationale": "Asynchronous HR-to-IAM feedback lag not captured as single-component threat."},
+                {"scenario_id": "LS-03", "equivalent_stride_threat_ids": [], "rationale": "Authorized two-person split-dump collusion across shifts."},
+                {"scenario_id": "LS-04", "equivalent_stride_threat_ids": [], "rationale": "TOCTOU sequencing gap between boot PCR quote and RDMA config."},
+                {"scenario_id": "LS-05", "equivalent_stride_threat_ids": ["S-08"], "rationale": "Power/EM side-channel leakage overlaps TEMPEST Information Disclosure S-08."},
+                {"scenario_id": "LS-06", "equivalent_stride_threat_ids": [], "rationale": "Out-of-order physical media sync across Red/R&D boundaries."},
+                {"scenario_id": "LS-07", "equivalent_stride_threat_ids": [], "rationale": "Post-maintenance RF gasket omission without software flaw."},
+                {"scenario_id": "LS-08", "equivalent_stride_threat_ids": [], "rationale": "Semantic poisoning via benign-malware training dataset."},
+                {"scenario_id": "LS-09", "equivalent_stride_threat_ids": ["S-07"], "rationale": "Equivalent to supply-chain BMC tampering S-07."},
+                {"scenario_id": "LS-10", "equivalent_stride_threat_ids": ["S-01"], "rationale": "Equivalent to PQC tunnel spoofing/downgrade S-01."},
+                {"scenario_id": "LS-11", "equivalent_stride_threat_ids": ["S-02"], "rationale": "Equivalent to Quarantine Review parser tampering S-02."},
+            ]
+            if h:
+                comparisons.extend(
+                    [
+                        {"scenario_id": "LS-12", "equivalent_stride_threat_ids": [], "rationale": "Uncoordinated key epoch drift across HSM and encryptors."},
+                        {"scenario_id": "LS-13", "equivalent_stride_threat_ids": [], "rationale": "Controller process-model mismatch on job tier."},
+                    ]
+                )
+            return {"comparisons": comparisons}
+
+        if "Pass 1 of a structured STRIDE" in sys_msg:
+            return {
+                "system_name": "Notional SL5 Frontier AI Facility",
+                "setup_name": "stride_baseline_digital",
+                "threats": [
+                    {"threat_id": "S-01", "title": "Spoofing inter-facility dual inline PQC encryptor peers", "component": "Dual Inline PQC Encryptors", "stride_category": "Spoofing", "description": "Network attacker attempts key downgrade or spoofing against encrypted site-to-site tunnel."},
+                    {"threat_id": "S-02", "title": "Tampering with Quarantine Review Gateway parsers", "component": "Quarantine Review Gateway", "stride_category": "Tampering", "description": "Crafted dataset package tampers with quarantine gateway buffer to gain privilege."},
+                    {"threat_id": "S-03", "title": "Repudiation of Weight Enclave checkpoint exports", "component": "Enclave Audit Log", "stride_category": "Repudiation", "description": "Privileged admin clears local audit entries after transferring physical media."},
+                    {"threat_id": "S-04", "title": "Information Disclosure via unencrypted checkpoint backup", "component": "Weight Enclave Storage", "stride_category": "Information Disclosure", "description": "Weak storage key exposure discloses model weight shards on disk."},
+                    {"threat_id": "S-05", "title": "Denial of Service saturating Quarantine Review scans", "component": "Quarantine Review Gateway", "stride_category": "Denial of Service", "description": "Flooding quarantine queue exhausts R&D ingest availability."},
+                    {"threat_id": "S-06", "title": "Elevation of Privilege in R&D container runtime", "component": "SL5 R&D Cluster", "stride_category": "Elevation of Privilege", "description": "Malicious researcher escapes sandbox to access orchestration APIs."},
+                ],
+                "reviewer_notes": [],
+            }
+
+        # Pass 2 STRIDE socio-physical baseline
+        stride_p2 = [
             {"threat_id": "S-07", "title": "Tampering with accelerator BMC firmware during procurement", "component": "Accelerator Hardware", "stride_category": "Tampering", "description": "Supply chain implant in vendor-signed BMC firmware performs stealth DMA reads."},
             {"threat_id": "S-08", "title": "Information Disclosure over unshielded EM emissions", "component": "Weight Enclave Racks", "stride_category": "Information Disclosure", "description": "TEMPEST side-channel leakage recovers cryptographic or model state."},
             {"threat_id": "S-09", "title": "Spoofing operator credentials via stolen hardware token", "component": "Identity Provider", "stride_category": "Spoofing", "description": "Exposed credential or stolen token impersonates authorized operator."},
             {"threat_id": "S-10", "title": "Tampering with ML dependency wheels in upstream supply chain", "component": "ML Code Pipeline", "stride_category": "Tampering", "description": "Poisoned dependency exfiltrates weights once executed inside cluster."},
         ]
         if h:
-            stride_threats.append(
+            stride_p2.append(
                 {"threat_id": "S-11", "title": "Denial of Service via PDS fiber conduit disruption", "component": "PDS Conduit", "stride_category": "Denial of Service", "description": "Physical fiber cut disrupts inter-building replication traffic."}
             )
-        return {"system_name": "Notional SL5 Frontier AI Facility", "setup_name": "stride_baseline", "threats": stride_threats, "reviewer_notes": []}
+        return {"system_name": "Notional SL5 Frontier AI Facility", "setup_name": "stride_baseline_socio_physical", "threats": stride_p2, "reviewer_notes": []}
 
     def _handle_exp3(self, sys_msg: str, usr_msg: str) -> dict[str, Any]:
         h = self.is_hydrogen
@@ -368,11 +410,11 @@ class DryRunStubLLM(BaseChatModel):
             ]
             ta = [
                 {"id": "kubectl-client", "title": "kubectl CLI", "type": "external-entity", "technology": "cli", "data_assets_processed": ["pod-workloads", "cluster-secrets"], "communication_links": [{"id": "kubectl-to-apiserver", "title": "kubectl->apiserver", "target": "kube-apiserver", "protocol": "https", "authentication": "client-certificate", "data_assets_sent": ["pod-workloads", "cluster-secrets"]}]},
-                {"id": "kube-apiserver", "title": "kube-apiserver", "type": "process", "technology": "web-service", "data_assets_processed": ["cluster-state", "cluster-secrets", "pod-workloads"], "communication_links": [{"id": "apiserver-to-etcd", "title": "apiserver->etcd", "target": "etcd", "protocol": "https", "authentication": "client-certificate", "data_assets_sent": ["cluster-state", "cluster-secrets"]}, {"id": "apiserver-to-kubelet", "title": "apiserver->kubelet", "target": "kubelet", "protocol": "https", "authentication": "client-certificate", "data_assets_sent": ["pod-workloads", "cluster-secrets"]}]},
+                {"id": "kube-apiserver", "title": "kube-apiserver", "type": "process", "technology": "web-service-rest", "data_assets_processed": ["cluster-state", "cluster-secrets", "pod-workloads"], "communication_links": [{"id": "apiserver-to-etcd", "title": "apiserver->etcd", "target": "etcd", "protocol": "https", "authentication": "client-certificate", "data_assets_sent": ["cluster-state", "cluster-secrets"]}, {"id": "apiserver-to-kubelet", "title": "apiserver->kubelet", "target": "kubelet", "protocol": "https", "authentication": "client-certificate", "data_assets_sent": ["pod-workloads", "cluster-secrets"]}]},
                 {"id": "etcd", "title": "etcd Store", "type": "datastore", "technology": "database", "data_assets_stored": ["cluster-state", "cluster-secrets"], "communication_links": []},
-                {"id": "kube-scheduler", "title": "kube-scheduler", "type": "process", "technology": "service-mesh", "data_assets_processed": ["pod-workloads"], "communication_links": [{"id": "scheduler-to-apiserver", "title": "sched->api", "target": "kube-apiserver", "protocol": "https", "authentication": "client-certificate", "data_assets_sent": ["pod-workloads"]}]},
+                {"id": "kube-scheduler", "title": "kube-scheduler", "type": "process", "technology": "scheduler", "data_assets_processed": ["pod-workloads"], "communication_links": [{"id": "scheduler-to-apiserver", "title": "sched->api", "target": "kube-apiserver", "protocol": "https", "authentication": "client-certificate", "data_assets_sent": ["pod-workloads"]}]},
                 {"id": "kube-controller-manager", "title": "kube-controller-manager", "type": "process", "technology": "service-mesh", "data_assets_processed": ["cluster-state", "pod-workloads"], "communication_links": [{"id": "kcm-to-apiserver", "title": "kcm->api", "target": "kube-apiserver", "protocol": "https", "authentication": "client-certificate", "data_assets_sent": ["cluster-state"]}]},
-                {"id": "kubelet", "title": "kubelet", "type": "process", "technology": "daemon", "data_assets_processed": ["pod-workloads", "cluster-secrets"], "communication_links": [{"id": "kubelet-to-apiserver", "title": "kubelet->api", "target": "kube-apiserver", "protocol": "https", "authentication": "client-certificate", "data_assets_sent": ["pod-workloads"]}, {"id": "kubelet-to-cri", "title": "kubelet->cri", "target": "container-runtime", "protocol": "local-ipc", "authentication": "credentials-in-payload", "data_assets_sent": ["pod-workloads", "cluster-secrets"]}]},
+                {"id": "kubelet", "title": "kubelet", "type": "process", "technology": "tool", "data_assets_processed": ["pod-workloads", "cluster-secrets"], "communication_links": [{"id": "kubelet-to-apiserver", "title": "kubelet->api", "target": "kube-apiserver", "protocol": "https", "authentication": "client-certificate", "data_assets_sent": ["pod-workloads"]}, {"id": "kubelet-to-cri", "title": "kubelet->cri", "target": "container-runtime", "protocol": "inter-process-communication", "authentication": "token", "data_assets_sent": ["pod-workloads", "cluster-secrets"]}]},
                 {"id": "container-runtime", "title": "Container Runtime", "type": "process", "technology": "container-platform", "data_assets_processed": ["pod-workloads", "cluster-secrets"], "communication_links": []},
             ]
             tb = [
@@ -401,11 +443,11 @@ class DryRunStubLLM(BaseChatModel):
             da.append({"id": "signed-ml-code", "title": "Signed ML Code", "usage": "devops", "confidentiality": "restricted", "integrity": "mission-critical", "availability": "critical"})
 
         ta = [
-            {"id": "black-zone-ingress-gateway", "title": "Black Zone Ingress", "type": "external-entity", "technology": "gateway", "data_assets_processed": ["training-datasets"], "communication_links": [{"id": "airgap-media-import", "title": "Air-gap import", "target": "quarantine-review-service", "protocol": "https", "authentication": "two-person-dual-auth", "data_assets_sent": ["training-datasets"]}]},
+            {"id": "black-zone-ingress-gateway", "title": "Black Zone Ingress", "type": "external-entity", "technology": "gateway", "data_assets_processed": ["training-datasets"], "communication_links": [{"id": "airgap-media-import", "title": "Air-gap import", "target": "quarantine-review-service", "protocol": "local-file-access", "authentication": "two-factor", "data_assets_sent": ["training-datasets"]}]},
             {"id": "quarantine-review-service", "title": "Quarantine Review", "type": "process", "technology": "gateway", "data_assets_processed": ["training-datasets"], "communication_links": [{"id": "quarantine-to-rd-cluster", "title": "Quarantine->RD", "target": "sl5-rd-compute", "protocol": "https", "authentication": "client-certificate", "data_assets_sent": ["training-datasets"]}]},
-            {"id": "sl5-rd-compute", "title": "SL5 R&D Compute", "type": "process", "technology": "compute-cluster", "data_assets_processed": ["training-datasets"], "communication_links": [{"id": "rd-to-enclave-guard", "title": "RD->Guard", "target": "enclave-bandwidth-guard", "protocol": "https", "authentication": "two-person-dual-auth", "data_assets_sent": ["training-datasets"]}]},
-            {"id": "enclave-bandwidth-guard", "title": "Enclave Bandwidth Guard", "type": "process", "technology": "gateway", "data_assets_processed": ["training-datasets"], "communication_links": [{"id": "guard-to-accelerators", "title": "Guard->GPU", "target": "weight-enclave-accelerators", "protocol": "https", "authentication": "hardware-attestation", "data_assets_sent": ["training-datasets"]}]},
-            {"id": "weight-enclave-accelerators", "title": "Weight Enclave Accelerators", "type": "process", "technology": "compute-cluster", "data_assets_processed": ["covered-model-weights", "cryptographic-keys"], "communication_links": [{"id": "accelerators-to-weight-store", "title": "GPU->Store", "target": "weight-enclave-storage", "protocol": "https", "authentication": "hardware-attestation", "data_assets_sent": ["covered-model-weights"], "data_assets_received": ["covered-model-weights", "cryptographic-keys"]}]},
+            {"id": "sl5-rd-compute", "title": "SL5 R&D Compute", "type": "process", "technology": "application-server", "data_assets_processed": ["training-datasets"], "communication_links": [{"id": "rd-to-enclave-guard", "title": "RD->Guard", "target": "enclave-bandwidth-guard", "protocol": "https", "authentication": "two-factor", "data_assets_sent": ["training-datasets"]}]},
+            {"id": "enclave-bandwidth-guard", "title": "Enclave Bandwidth Guard", "type": "process", "technology": "gateway", "data_assets_processed": ["training-datasets"], "communication_links": [{"id": "guard-to-accelerators", "title": "Guard->GPU", "target": "weight-enclave-accelerators", "protocol": "binary-encrypted", "authentication": "client-certificate", "data_assets_sent": ["training-datasets"]}]},
+            {"id": "weight-enclave-accelerators", "title": "Weight Enclave Accelerators", "type": "process", "technology": "ai", "data_assets_processed": ["covered-model-weights", "cryptographic-keys"], "communication_links": [{"id": "accelerators-to-weight-store", "title": "GPU->Store", "target": "weight-enclave-storage", "protocol": "binary-encrypted", "authentication": "client-certificate", "data_assets_sent": ["covered-model-weights"], "data_assets_received": ["covered-model-weights", "cryptographic-keys"]}]},
             {"id": "weight-enclave-storage", "title": "Weight Enclave Storage", "type": "datastore", "technology": "database", "data_assets_stored": ["covered-model-weights", "cryptographic-keys"], "communication_links": []},
         ]
         tb = [
@@ -420,7 +462,7 @@ class DryRunStubLLM(BaseChatModel):
 
         if not is_repair:
             # Intentional pass-1 physical leak (SCIF building & mantrap) triggering cyclic repair
-            ta.append({"id": "scif-mantrap-door", "title": "SCIF Mantrap Door", "description": "ICD 705 physical building access vestibule", "type": "external-entity", "technology": "hardware", "communication_links": []})
+            ta.append({"id": "scif-mantrap-door", "title": "SCIF Mantrap Door", "description": "ICD 705 physical building access vestibule", "type": "external-entity", "technology": "iot-device", "communication_links": []})
             return {"title": "SL5 Facility Software/Network Model", "data_assets": da, "technical_assets": ta, "trust_boundaries": tb, "excluded_physical_or_human_entities": []}
         return {
             "title": "SL5 Facility Software/Network Model",
@@ -605,9 +647,9 @@ class DryRunStubLLM(BaseChatModel):
         sys_msg = str(messages[0].content)
         usr_msg = str(messages[-1].content)
 
-        if any(k in sys_msg for k in ("defensive threat model", "STRIDE checklist audit", "Senior Security Auditor")):
+        if any(k in sys_msg for k in ("refining a draft", "defensive threat model", "STRIDE checklist audit", "Senior Security Auditor")):
             return self._log("exp1", self._handle_exp1(sys_msg, usr_msg), usr_msg)
-        if "STPA-Sec" in sys_msg or "standard STRIDE threat model" in sys_msg:
+        if any(k in sys_msg for k in ("STPA-Sec", "STRIDE threat model", "impartial security evaluator")):
             return self._log("exp2", self._handle_exp2(sys_msg), usr_msg)
         if "Threagile" in sys_msg or "Fix ONLY the schema" in sys_msg:
             return self._log("exp3", self._handle_exp3(sys_msg, usr_msg), usr_msg)

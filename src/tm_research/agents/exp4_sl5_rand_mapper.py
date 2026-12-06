@@ -46,7 +46,7 @@ import json
 from pathlib import Path
 from typing import Any, Literal, TypedDict
 
-from langgraph.graph import END, START, StateGraph
+from tm_research.agents.graph_compat import END, START, StateGraph
 
 from tm_research.agents.llm_factory import RateLimiter, UsageTracker, build_chat_model, invoke_structured
 from tm_research.eval.metrics import sample_mappings_for_human_audit
@@ -91,9 +91,9 @@ def build_exp4_graph(
             {
                 "control_id": c["control_id"],
                 "title": c["title"],
-                "nist_text": c["nist_control_text"][:450],
-                "sl5_guidance": c["sl5_supplemental_guidance"][:650],
-                "parameters": c["parameter_values"][:300],
+                "nist_text": c["nist_control_text"][:3000],
+                "sl5_guidance": c["sl5_supplemental_guidance"][:3000],
+                "parameters": c["parameter_values"][:1500],
             }
             for c in controls
         ]
@@ -251,12 +251,19 @@ def run_exp4(
             config={"recursion_limit": 40},
         )
 
+        valid_vector_ids = {v["vector_id"] for v in rand_data["vectors"]}
         flat_rows: list[dict[str, Any]] = []
+        invalid_vector_links: list[dict[str, Any]] = []
         covered_direct: set[str] = set()
         covered_any: set[str] = set()
         for cm in res["audited_mappings"]:
             for link in cm.get("addressed_vectors", []):
                 vid = link["vector_id"]
+                if vid not in valid_vector_ids:
+                    invalid_vector_links.append(
+                        {"control_id": cm["control_id"], "invalid_vector_id": vid, "rationale": link.get("rationale", "")}
+                    )
+                    continue
                 covered_any.add(vid)
                 if link["coverage_strength"] == "direct":
                     covered_direct.add(vid)
@@ -314,15 +321,20 @@ def run_exp4(
             writer.writeheader()
             writer.writerows(audit_sample)
 
+        all_vector_ids = [v["vector_id"] for v in rand_data["vectors"]]
         summaries.append(
             {
                 "model": model_name,
                 "total_controls_mapped": len(res["audited_mappings"]),
                 "total_mapping_links": len(flat_rows),
+                "invalid_vector_links_dropped": len(invalid_vector_links),
+                "invalid_vector_links": invalid_vector_links,
                 "vectors_with_direct_coverage": len(covered_direct),
                 "vectors_with_any_coverage": len(covered_any),
-                "vectors_without_direct_coverage": 38 - len(covered_direct),
-                "vectors_completely_uncovered": 38 - len(covered_any),
+                "vectors_without_direct_coverage": len(all_vector_ids) - len(covered_direct),
+                "vectors_lacking_direct_ids": [v for v in all_vector_ids if v not in covered_direct],
+                "vectors_completely_uncovered": len(all_vector_ids) - len(covered_any),
+                "vectors_completely_uncovered_ids": [v for v in all_vector_ids if v not in covered_any],
                 "gap_report": res["gap_report"],
                 "matrix_csv": str(matrix_csv),
                 "audit_sample_csv": str(sample_csv),

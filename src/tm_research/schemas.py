@@ -58,6 +58,19 @@ class ThreatModelReport(BaseModel):
     reviewer_notes: list[str] = Field(default_factory=list)
 
 
+class ThreatReviewCritique(BaseModel):
+    unsupported_threat_ids: list[str] = Field(
+        default_factory=list,
+        description="Draft threat IDs judged physically impossible, duplicated, or unsupported by system architecture",
+    )
+    missing_threat_areas: list[str] = Field(
+        default_factory=list,
+        description="Architectural components, trust boundaries, defaults, or failure modes missed in the draft",
+    )
+    critique_notes: list[str] = Field(default_factory=list)
+    needs_revision: bool = Field(default=True, description="Whether the draft requires refinement")
+
+
 # ---------------------------------------------------------------------------
 # Q2: STPA-Sec vs STRIDE on Notional SL5 Frontier AI Facility
 # ---------------------------------------------------------------------------
@@ -101,12 +114,30 @@ class STPALossScenario(BaseModel):
     causal_pathway: str = Field(description="How an adversary manipulates feedback, process models, or timing")
     attack_stream: str
     non_component_failure_interaction: bool = Field(
-        description="True if the attack succeeds even when no individual component is broken or buggy"
+        description="True only if the scenario succeeds with every individual component operating within its intended spec"
+    )
+    non_component_failure_justification: str = Field(
+        default="",
+        description="Why no individual component failure is required (or which component bug is assumed)",
     )
     missed_by_component_stride: bool = Field(
-        description="True if standard per-component STRIDE typically overlooks this system-theoretic path"
+        default=False,
+        description="Populated post-hoc by comparing against the actual generated STRIDE threat list",
     )
     defensive_requirement: str
+
+
+class STPAvsStrideItemComparison(BaseModel):
+    scenario_id: str
+    equivalent_stride_threat_ids: list[str] = Field(
+        default_factory=list,
+        description="IDs from the STRIDE baseline describing the same underlying attack path, or empty if none match",
+    )
+    rationale: str = Field(description="Brief reason why this STPA-Sec scenario matches or differs from STRIDE")
+
+
+class STPAvsStrideAudit(BaseModel):
+    comparisons: list[STPAvsStrideItemComparison] = Field(default_factory=list)
 
 
 class STPASecOutput(BaseModel):
@@ -126,6 +157,7 @@ class ThreagileDataAsset(BaseModel):
     title: str
     description: str = ""
     usage: Literal["business", "devops"] = "business"
+    quantity: Literal["very-few", "few", "many", "very-many"] = "many"
     confidentiality: Literal["public", "internal", "restricted", "confidential", "strictly-confidential"] = "confidential"
     integrity: Literal["archive", "operational", "important", "critical", "mission-critical"] = "critical"
     availability: Literal["archive", "operational", "important", "critical", "mission-critical"] = "important"
@@ -135,9 +167,21 @@ class ThreagileCommLink(BaseModel):
     id: str
     title: str
     target: str
-    protocol: str = "https"
-    authentication: str = "none"
-    authorization: str = "none"
+    protocol: str = Field(
+        default="https",
+        description="Threagile protocol enum (e.g., https, http, binary-encrypted, inter-process-communication, local-file-access, ssh-tunnel)",
+    )
+    authentication: Literal[
+        "none",
+        "credentials",
+        "session-id",
+        "token",
+        "client-certificate",
+        "two-factor",
+        "externalized",
+    ] = "none"
+    authorization: Literal["none", "technical-user", "end-user-identity-propagation"] = "none"
+    usage: Literal["business", "devops"] = "business"
     data_assets_sent: list[str] = Field(default_factory=list)
     data_assets_received: list[str] = Field(default_factory=list)
 
@@ -147,7 +191,14 @@ class ThreagileTechnicalAsset(BaseModel):
     title: str
     description: str = ""
     type: Literal["external-entity", "process", "datastore"] = "process"
-    technology: str = "web-service"
+    technology: str = Field(
+        default="web-service-rest",
+        description="Threagile technology enum (e.g., web-service-rest, database, gateway, cli, service-mesh, container-platform, scheduler, ai, hsm, vault, tool)",
+    )
+    usage: Literal["business", "devops"] = "business"
+    size: Literal["system", "service", "application", "component"] = "service"
+    machine: Literal["physical", "virtual", "container", "serverless"] = "virtual"
+    internet: bool = False
     trust_boundary: str = ""
     data_assets_processed: list[str] = Field(default_factory=list)
     data_assets_stored: list[str] = Field(default_factory=list)
@@ -158,7 +209,15 @@ class ThreagileTrustBoundary(BaseModel):
     id: str
     title: str
     description: str = ""
-    type: Literal["network-cloud-provider", "network-on-prem", "network-dedicated-hoster", "execution-environment", "network-policy-namespace-isolation"] = "network-on-prem"
+    type: Literal[
+        "network-on-prem",
+        "network-dedicated-hoster",
+        "network-virtual-lan",
+        "network-cloud-provider",
+        "network-cloud-security-group",
+        "network-policy-namespace-isolation",
+        "execution-environment",
+    ] = "network-on-prem"
     technical_assets_inside: list[str] = Field(default_factory=list)
 
 

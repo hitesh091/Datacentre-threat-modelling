@@ -42,7 +42,7 @@ import json
 from pathlib import Path
 from typing import Any, Literal, TypedDict
 
-from langgraph.graph import END, START, StateGraph
+from tm_research.agents.graph_compat import END, START, StateGraph
 from pydantic import BaseModel, Field
 
 from tm_research.agents.llm_factory import RateLimiter, UsageTracker, build_chat_model, invoke_structured
@@ -51,11 +51,11 @@ from tm_research.schemas import AttackTreeBundle, AttackTreeNode
 
 
 PUBLIC_EVIDENCE_DIGEST = """
-Public Defensive Evidence Digest (Sprint Reading List):
-1. RAND RR-A2849-1 (Nevo et al., 2024): Frontier model weights face 9 threat categories spanning cyber, AI-specific, air-gap/TEMPEST, physical, supply chain, and HUMINT.
-2. SL5 Standard v0.1.3 (Thiergart et al., 2026): Documents nation-state threats including ML supply chain compromises, GPU/firmware vulnerabilities, bandwidth exfiltration, TEMPEST emanations, side-channel cache/power leakage, insider threats, and physical SCIF intrusions.
-3. Anthropic (2025) & GTIG (2025, 2026): Publicly reported state-sponsored actors using AI coding/recon tools, APT28 PROMPTSTEAL malware, and APT31 automated vulnerability research.
-4. CISA et al. (2025, AA25-239a) & FBI (2026, AA26-281a): State-sponsored network/edge exploitation, exposed credentials, and automated scanning + hands-on exploitation.
+Public Defensive Evidence Sources (for citation verification only):
+1. RAND RR-A2849-1 (Nevo et al., 2024): Securing AI Model Weights across 9 high-level threat categories (OC1-OC5).
+2. SL5 Standard v0.1.3 (Thiergart et al., 2026): Frontier AI facility security architecture across Network, Physical (ICD 705), Machine, Personnel, and Supply Chain streams.
+3. Anthropic (2025) & GTIG (2025, 2026): Public incident reporting on state-sponsored misuse of AI tools (e.g., Claude Code espionage campaign, APT28 PROMPTSTEAL, APT31).
+4. CISA et al. (2025, AA25-239a) & FBI (2026, AA26-281a): Public joint advisories on state-sponsored network/edge exploitation and credential compromise.
 """
 
 
@@ -181,15 +181,14 @@ def build_exp5_graph(
             "CRITICAL RULE: NEVER delete any node from the draft tree! Instead, keep every node and assign each node "
             "`evidence_label` = 'documented' (backed by cited public advisories/standards), 'plausible' (technically coherent "
             "without direct cited incident), or 'speculative' (hypothetical edge path), attaching `evidence_citation` and "
-            "a concise `critic_note`. Also check which of the 9 categories remain thin or missing subtle vectors (e.g. unpatched "
-            "vs 0-day at scale, backdoors in AC systems, extra copies of weights, distillation/extraction, portable devices, "
-            "off-site laptops, armed/military takeover, candidate placement, organizational leverage)."
+            "a concise `critic_note`. Also inspect which of the 9 high-level categories appear under-explored relative to "
+            "adversary capabilities (OC1-OC5) across technical, operational, physical, supply-chain, or organizational angles."
         )
         usr = (
             f"{PUBLIC_EVIDENCE_DIGEST}\n\n"
-            f"Draft Attack Tree Nodes ({len(state['nodes'])}):\n{json.dumps(state['nodes'], indent=2)[:14000]}\n\n"
+            f"Draft Attack Tree Nodes ({len(state['nodes'])}):\n{json.dumps(state['nodes'], indent=2)[:60000]}\n\n"
             "Return the complete AttackTreeBundle preserving ALL existing nodes with verified labels/citations, "
-            "and note any thin categories in the final nodes' `critic_note`."
+            "and record any thin categories or unexamined angles in `critic_note`."
         )
         res = invoke_structured(
             llm,
@@ -221,13 +220,16 @@ def build_exp5_graph(
             + " Expand any under-represented attack mechanisms across the 9 categories while keeping ALL previously "
             "labeled nodes intact (do NOT remove speculative nodes!)."
         )
-        existing_titles = [f"{n['category']}: {n['title']} [{n.get('evidence_label')}]" for n in state["nodes"]]
+        existing_titles = [
+            f"{n['category']}: {n['title']} [{n.get('evidence_label')}]"
+            + (f" — critic: {n.get('critic_note')}" if n.get("critic_note") else "")
+            for n in state["nodes"]
+        ]
         usr = (
-            f"Existing Tree Summary ({len(existing_titles)} nodes):\n" + "\n".join(existing_titles[:45]) + "\n\n"
+            f"Existing Tree Summary ({len(existing_titles)} nodes):\n" + "\n".join(existing_titles) + "\n\n"
             f"All 9 Categories:\n{json.dumps(state['categories'], indent=2)}\n\n"
-            "Add 8-14 missing distinct leaf nodes across thin categories (such as zero-days at scale vs unpatched, "
-            "less-secure weight copies, alternative auth schemes, off-site physical device access, ML stack/supply-chain, "
-            "TEMPEST/air-gap covert channels, and HUMINT coercion/placement/approved access). Return ONLY the NEW nodes in AttackTreeBundle."
+            "Add 8-14 missing distinct leaf nodes across under-represented categories and operational/non-software dimensions "
+            "consistent with the Critic's notes. Return ONLY the NEW nodes in AttackTreeBundle."
         )
         extra = invoke_structured(
             llm,
@@ -275,7 +277,13 @@ def build_exp5_graph(
             setup=f"{state['setup_name']}_{domain_label}",
             model_name=state["model_name"],
         )
-        updated = list(state.get("nodes", [])) + [n.model_dump() for n in res.nodes]
+        updated = list(state.get("nodes", []))
+        seen_ids = {n["node_id"] for n in updated}
+        for n in res.nodes:
+            dumped = n.model_dump()
+            if dumped["node_id"] not in seen_ids:
+                updated.append(dumped)
+                seen_ids.add(dumped["node_id"])
         return {"nodes": updated}
 
     g = StateGraph(TreeBakeoffState)

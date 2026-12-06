@@ -39,11 +39,12 @@ from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 
 from tm_research.agents.exp1_reference_benchmark import build_exp1_graph
-from tm_research.agents.exp2_stpa_sec_vs_stride import build_stpa_sec_graph
+from tm_research.agents.exp2_stpa_sec_vs_stride import build_stpa_sec_graph, build_stride_facility_graph
 from tm_research.agents.exp3_threagile_extractor import build_exp3_graph
 from tm_research.agents.exp4_sl5_rand_mapper import build_exp4_graph
 from tm_research.agents.exp5_attack_trees_bakeoff import build_exp5_graph
-from tm_research.agents.llm_factory import RateLimiter, UsageTracker
+from tm_research.agents.llm_factory import RateLimiter, UsageTracker, invoke_structured
+from tm_research.schemas import ThreatModelReport
 from tm_research.eval.metrics import (
     compute_fleiss_kappa,
     compute_pairwise_jaccard,
@@ -102,6 +103,10 @@ def test_processed_primary_datasets_integrity() -> None:
     k8s_gt = json.loads((DATA_DIR / "k8s_2019_audit_threats.json").read_text(encoding="utf-8"))
     assert k8s_gt["total_findings"] == 17
     assert k8s_gt["threats"][0]["finding_id"] == "TOB-K8S-TM01"
+    assert k8s_gt["threats"][6]["finding_id"] == "TOB-K8S-TM07"
+    assert k8s_gt["threats"][6]["number"] == 7
+    assert k8s_gt["threats"][6]["title"].startswith("No non-repudiation")
+    assert all("\u200b" not in t["title"] and "\u200b" not in t["description"] for t in k8s_gt["threats"])
     assert k8s_gt["threats"][-1]["finding_id"] == "TOB-K8S-TM17"
 
     # Ensure held-out finding IDs are NOT leaked into the architecture input document
@@ -119,6 +124,13 @@ def test_threagile_ground_truths_validate_against_official_schema() -> None:
         self_score = score_threagile_against_ground_truth(model_dict, model_dict)
         assert self_score["macro_f1"] == 1.0
 
+    # Verify schema enum enforcement rejects invalid non-Threagile technology/protocol enums
+    bad_model = yaml.safe_load((DATA_DIR / "threagile_k8s_ground_truth.yaml").read_text(encoding="utf-8"))
+    bad_model["technical_assets"]["kube-apiserver"]["technology"] = "compute-cluster"
+    bad_val = validate_threagile_model(bad_model, schema_path=schema_path)
+    assert bad_val["valid"] is False
+    assert any("invalid technology" in err for err in bad_val["errors"])
+
 
 def test_metrics_agreement_and_matching() -> None:
     preds = [
@@ -133,6 +145,14 @@ def test_metrics_agreement_and_matching() -> None:
     res = match_predictions_to_reference(preds, refs, ["TM02", "TM14", "TM09"])
     assert set(res["matched_ref_ids"]) == {"TM02", "TM14"}
     assert abs(res["coverage"] - 2 / 3) < 0.01
+
+    # Verify strict 1-to-1 bipartite matching prevents one broad prediction matching multiple references
+    umbrella_pred = [
+        "Insecure TLS defaults disabling certificate verification alongside unauthenticated kubelet HTTP ports leaking pod specs"
+    ]
+    bijective_res = match_predictions_to_reference(umbrella_pred, refs, ["TM02", "TM14", "TM09"])
+    assert len(bijective_res["matched_ref_ids"]) == 1
+    assert bijective_res["precision_against_ref"] <= 1.0
 
     assert compute_pairwise_jaccard([{"TM01", "TM02"}, {"TM01", "TM02"}]) == 1.0
     assert compute_fleiss_kappa([[1, 1, 1], [0, 0, 0], [1, 1, 1]]) == 1.0
@@ -154,7 +174,7 @@ def test_langgraph_workflows_compile_and_run_with_stub(monkeypatch) -> None:
     tracker = UsageTracker()
     limiter = RateLimiter(rpm=1000)
 
-    # Exp 1 stub
+    # Exp 1 stub (generator -> reviewer critique -> refiner)
     exp1_json = json.dumps(
         {
             "system_name": "K8s",
@@ -171,7 +191,15 @@ def test_langgraph_workflows_compile_and_run_with_stub(monkeypatch) -> None:
             "reviewer_notes": ["Checked defaults"],
         }
     )
-    monkeypatch.setattr(m1, "build_chat_model", lambda **_: _SchemaAwareStubModel(responses=[exp1_json, exp1_json]))
+    exp1_critique = json.dumps(
+        {
+            "unsupported_threat_ids": [],
+            "missing_threat_areas": ["Missing worker IPC boundary review"],
+            "critique_notes": ["Add worker IPC threats"],
+            "needs_revision": True,
+        }
+    )
+    monkeypatch.setattr(m1, "build_chat_model", lambda **_: _SchemaAwareStubModel(responses=[exp1_json, exp1_critique, exp1_json]))
     g1 = build_exp1_graph("generator_reviewer", model_name="stub", provider=None, tracker=tracker, rate_limiter=limiter)
     out1 = g1.invoke(
         {
@@ -179,7 +207,7 @@ def test_langgraph_workflows_compile_and_run_with_stub(monkeypatch) -> None:
             "setup_name": "generator_reviewer",
             "model_name": "stub",
             "draft_threats": [],
-            "review_critique": "",
+            "review_critique": {},
             "revision_count": 0,
             "final_report": {},
         }
@@ -187,15 +215,22 @@ def test_langgraph_workflows_compile_and_run_with_stub(monkeypatch) -> None:
     assert out1["revision_count"] == 1
     assert len(out1["final_report"]["threats"]) == 1
 
-    # Exp 2 stub
+    # Exp 2 stub (STPA-Sec 4 steps + 2-pass STRIDE baseline)
     s1 = json.dumps({"losses": [{"loss_id": "L-1", "description": "Weight theft"}], "hazards": [{"hazard_id": "H-1", "description": "Unauthorized export", "linked_losses": ["L-1"], "security_constraint": "Block"}]})
     s2 = json.dumps({"control_structure": [{"controller": "Guard", "controlled_process": "Enclave", "control_action": "Throttle", "feedback_signal": "Rate", "stream": "Network"}]})
     s3 = json.dumps({"ucas": [{"uca_id": "UCA-1", "controller": "Guard", "control_action": "Throttle", "guideword": "Wrong Timing or Order", "context": "Batch export", "linked_hazards": ["H-1"]}]})
-    s4 = json.dumps({"loss_scenarios": [{"scenario_id": "LS-1", "uca_id": "UCA-1", "causal_pathway": "Composition split across authorized calls", "attack_stream": "Network/Machine", "non_component_failure_interaction": True, "missed_by_component_stride": True, "defensive_requirement": "Stateful cumulative egress cap"}]})
+    s4 = json.dumps({"loss_scenarios": [{"scenario_id": "LS-1", "uca_id": "UCA-1", "causal_pathway": "Composition split across authorized calls", "attack_stream": "Network/Machine", "non_component_failure_interaction": True, "non_component_failure_justification": "Components act per spec", "defensive_requirement": "Stateful cumulative egress cap"}]})
     monkeypatch.setattr(m2, "build_chat_model", lambda **_: _SchemaAwareStubModel(responses=[s1, s2, s3, s4]))
     g2 = build_stpa_sec_graph(model_name="stub", provider=None, tracker=tracker, rate_limiter=limiter)
     out2 = g2.invoke({"facility_doc": "SL5", "model_name": "stub", "losses": [], "hazards": [], "control_structure": [], "ucas": [], "loss_scenarios": []})
     assert out2["loss_scenarios"][0]["non_component_failure_interaction"] is True
+
+    stride_p1 = json.dumps({"system_name": "SL5", "setup_name": "stride_p1", "threats": [{"threat_id": "S-1", "title": "Tunnel spoof", "component": "Encryptor", "stride_category": "Spoofing", "description": "Spoof peer"}], "reviewer_notes": []})
+    stride_p2 = json.dumps({"system_name": "SL5", "setup_name": "stride_p2", "threats": [{"threat_id": "S-2", "title": "Guard bribe", "component": "Personnel", "stride_category": "Elevation of Privilege", "description": "Bribe"}], "reviewer_notes": []})
+    monkeypatch.setattr(m2, "build_chat_model", lambda **_: _SchemaAwareStubModel(responses=[stride_p1, stride_p2]))
+    g2_stride = build_stride_facility_graph(model_name="stub", provider=None, tracker=tracker, rate_limiter=limiter)
+    out2_stride = g2_stride.invoke({"facility_doc": "SL5", "model_name": "stub", "stride_report": {}})
+    assert len(out2_stride["stride_report"]["threats"]) == 2
 
     # Exp 3 stub (first extraction contains a physical guard leak -> triggers repair -> second pass valid)
     bad_plan = json.dumps(
@@ -314,4 +349,57 @@ def test_plots_render_from_synthetic_run_files(tmp_path: Path) -> None:
     out = generate_all_plots(runs, figs, DATA_DIR)
     assert len(out) == 5
     assert all(p.exists() and p.stat().st_size > 1000 for p in out)
+
+
+def test_guide_illustrations_render(tmp_path: Path) -> None:
+    from tm_research.eval.guide_illustrations import render_all_guide_illustrations
+
+    runs = tmp_path / "runs"
+    figs = tmp_path / "guide_figs"
+    runs.mkdir()
+    (runs / "exp4_results.json").write_text(
+        json.dumps({"runs": [{"model": "m", "vectors_with_direct_coverage": 27, "vectors_with_any_coverage": 32}]}),
+        encoding="utf-8",
+    )
+    out = render_all_guide_illustrations(figs, runs)
+    assert len(out) == 4
+    assert all(p.exists() and p.stat().st_size > 1000 for p in out)
+
+
+def test_zero_token_callback_triggers_char_fallback() -> None:
+    class _ZeroUsageStub(BaseChatModel):
+        response_text: str
+
+        @property
+        def _llm_type(self) -> str:
+            return "zero-usage-stub"
+
+        def _generate(
+            self,
+            messages: List[BaseMessage],
+            stop: Optional[List[str]] = None,
+            run_manager: Optional[CallbackManagerForLLMRun] = None,
+            **kwargs: Any,
+        ) -> ChatResult:
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content=self.response_text))])
+
+    payload = json.dumps({"system_name": "Test", "setup_name": "single", "threats": [], "reviewer_notes": []})
+    tracker = UsageTracker()
+    limiter = RateLimiter(rpm=1000)
+    res = invoke_structured(
+        _ZeroUsageStub(response_text=payload),
+        ThreatModelReport,
+        "System prompt",
+        "User prompt",
+        tracker=tracker,
+        rate_limiter=limiter,
+        experiment="exp1",
+        setup="single",
+        model_name="gemini-3.8-flash",
+    )
+    assert res.system_name == "Test"
+    summary = tracker.summary()
+    assert summary["num_calls"] == 1
+    assert summary["input_tokens"] > 0
+    assert summary["output_tokens"] > 0
 

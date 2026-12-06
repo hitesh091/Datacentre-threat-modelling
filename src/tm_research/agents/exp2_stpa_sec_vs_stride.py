@@ -45,7 +45,7 @@ import json
 from pathlib import Path
 from typing import Any, TypedDict
 
-from langgraph.graph import END, START, StateGraph
+from tm_research.agents.graph_compat import END, START, StateGraph
 from pydantic import BaseModel, Field
 
 from tm_research.agents.llm_factory import RateLimiter, UsageTracker, build_chat_model, invoke_structured
@@ -56,6 +56,7 @@ from tm_research.schemas import (
     STPALoss,
     STPALossScenario,
     STPASecOutput,
+    STPAvsStrideAudit,
     ThreatModelReport,
     UnsafeControlAction,
 )
@@ -101,10 +102,11 @@ def build_stpa_sec_graph(
     def step1_losses_hazards(state: STPASecState) -> dict[str, Any]:
         sys_p = (
             "You are performing STPA-Sec Step 1 (Young & Leveson, 2014) on a frontier AI facility. "
+            "Account for both external state-level adversaries (OC5) and compromised/misaligned internal AI models. "
             "Define unacceptable Losses (model weight theft, weight tampering, key compromise, availability sabotage) "
             "and System-Level Hazards + Security Constraints."
         )
-        usr_p = f"Facility Specification:\n{state['facility_doc'][:14000]}\n\nDefine 4-6 Losses and 6-8 Hazards with Security Constraints."
+        usr_p = f"Facility Specification:\n{state['facility_doc'][:60000]}\n\nDefine 4-6 Losses and 6-8 Hazards with Security Constraints."
         out = invoke_structured(
             llm,
             _Step1Out,
@@ -124,11 +126,12 @@ def build_stpa_sec_graph(
     def step2_control_structure(state: STPASecState) -> dict[str, Any]:
         sys_p = (
             "You are performing STPA-Sec Step 2: Build the hierarchical Control Structure across all five SL5 security streams "
-            "(Network, Physical, Machine, Personnel, Supply Chain). Identify Controllers, Controlled Processes, Control Actions, and Feedback signals."
+            "(Network, Physical, Machine, Personnel, Supply Chain), including internal AI R&D / Enclave runtime boundaries. "
+            "Identify Controllers, Controlled Processes, Control Actions, and Feedback signals."
         )
         usr_p = (
             f"Losses & Hazards:\n{json.dumps({'losses': state['losses'], 'hazards': state['hazards']}, indent=2)}\n\n"
-            f"Facility Specification:\n{state['facility_doc'][:12000]}\n\n"
+            f"Facility Specification:\n{state['facility_doc'][:60000]}\n\n"
             "Produce 8-12 control loop links spanning all 5 streams plus cross-stream interactions (e.g., two-person rule, bandwidth guard, accelerator attestation, media transfer)."
         )
         out = invoke_structured(
@@ -170,14 +173,16 @@ def build_stpa_sec_graph(
     def step4_loss_scenarios(state: STPASecState) -> dict[str, Any]:
         sys_p = (
             "You are performing STPA-Sec Step 4: Derive causal attack/loss scenarios for the UCAs. "
-            "Pay special attention to paths where NO individual software/hardware component is broken or buggy—instead, "
-            "adversaries exploit feedback spoofing, mismatched process models between controllers, timing windows, "
-            "or composition of individually authorized operations across Network/Physical/Machine/Personnel/Supply Chain streams."
+            "Trace both component-level flaws and cross-stream system interactions (feedback lag, mismatched process models, "
+            "timing windows, or composition of individually authorized actions across Network/Physical/Machine/Personnel/Supply Chain streams). "
+            "Only set `non_component_failure_interaction=True` when all individual hardware/software parts behave per specification, "
+            "and justify that classification explicitly in `non_component_failure_justification`."
         )
         usr_p = (
             f"UCAs:\n{json.dumps(state['ucas'], indent=2)}\n\n"
-            f"Facility Context:\n{state['facility_doc'][:9000]}\n\n"
-            "Derive 12-16 detailed causal attack scenarios, honestly marking `non_component_failure_interaction` and `missed_by_component_stride`."
+            f"Facility Context:\n{state['facility_doc'][:60000]}\n\n"
+            "Derive 12-16 detailed causal attack scenarios with explicit `non_component_failure_interaction`, "
+            "`non_component_failure_justification`, and `defensive_requirement`."
         )
         out = invoke_structured(
             llm,
@@ -218,16 +223,16 @@ def build_stride_facility_graph(
     tracker: UsageTracker,
     rate_limiter: RateLimiter,
 ):
-    """Single-method STRIDE threat model baseline over the same SL5 facility."""
+    """Two-pass compute-matched STRIDE baseline covering all 5 SL5 security streams."""
     llm = build_chat_model(model_name=model_name, provider=provider, temperature=0.2)
 
-    def stride_node(state: StrideFacilityState) -> dict[str, Any]:
+    def stride_digital_node(state: StrideFacilityState) -> dict[str, Any]:
         sys_p = (
-            "You are running a standard STRIDE threat model on the described system. "
-            "Enumerate Spoofing, Tampering, Repudiation, Information Disclosure, Denial of Service, "
-            "and Elevation of Privilege threats across components."
+            "You are running Pass 1 of a structured STRIDE threat model focusing on Network, Weight Enclave, "
+            "R&D Compute, Cryptographic, and Machine/Accelerator components. "
+            "Enumerate Spoofing, Tampering, Repudiation, Information Disclosure, Denial of Service, and Elevation of Privilege threats."
         )
-        usr_p = f"System Specification:\n{state['facility_doc'][:16000]}\n\nGenerate 12-16 STRIDE threats."
+        usr_p = f"System Specification:\n{state['facility_doc'][:60000]}\n\nGenerate 8-10 digital/machine STRIDE threats."
         out = invoke_structured(
             llm,
             ThreatModelReport,
@@ -236,16 +241,95 @@ def build_stride_facility_graph(
             tracker=tracker,
             rate_limiter=rate_limiter,
             experiment="exp2",
-            setup="stride_baseline",
+            setup="stride_baseline_digital",
             model_name=state["model_name"],
         )
         return {"stride_report": out.model_dump()}
 
+    def stride_socio_physical_node(state: StrideFacilityState) -> dict[str, Any]:
+        prior = state.get("stride_report") or {}
+        existing_titles = [t.get("title", "") for t in prior.get("threats", [])]
+        sys_p = (
+            "You are running Pass 2 of a structured STRIDE threat model focusing on Physical (ICD 705 SCIF, TEMPEST, PDS), "
+            "Personnel/Insider, Supply Chain, and Cross-Boundary threats—avoiding duplicates of Pass 1."
+        )
+        usr_p = (
+            f"Already identified Pass 1 titles: {json.dumps(existing_titles)}\n\n"
+            f"System Specification:\n{state['facility_doc'][:60000]}\n\n"
+            "Generate 6-8 physical, personnel, supply-chain, or boundary STRIDE threats."
+        )
+        out = invoke_structured(
+            llm,
+            ThreatModelReport,
+            sys_p,
+            usr_p,
+            tracker=tracker,
+            rate_limiter=rate_limiter,
+            experiment="exp2",
+            setup="stride_baseline_socio_physical",
+            model_name=state["model_name"],
+        )
+        merged = list(prior.get("threats", [])) + [t.model_dump() for t in out.threats]
+        return {
+            "stride_report": {
+                "system_name": prior.get("system_name", "Notional SL5 Frontier AI Facility"),
+                "setup_name": "stride_baseline_2pass",
+                "threats": merged,
+                "reviewer_notes": ["Two-pass STRIDE baseline covering Digital/Machine + Physical/Personnel/Supply Chain."],
+            }
+        }
+
     g = StateGraph(StrideFacilityState)
-    g.add_node("stride_analyze", stride_node)
-    g.add_edge(START, "stride_analyze")
-    g.add_edge("stride_analyze", END)
+    g.add_node("stride_digital", stride_digital_node)
+    g.add_node("stride_socio_physical", stride_socio_physical_node)
+    g.add_edge(START, "stride_digital")
+    g.add_edge("stride_digital", "stride_socio_physical")
+    g.add_edge("stride_socio_physical", END)
     return g.compile()
+
+
+def _compare_stpa_against_stride(
+    *,
+    stpa_scenarios: list[dict[str, Any]],
+    stride_threats: list[dict[str, Any]],
+    model_name: str,
+    provider: str | None,
+    tracker: UsageTracker,
+    rate_limiter: RateLimiter,
+) -> dict[str, list[str]]:
+    """Map each STPA-Sec scenario to semantically equivalent STRIDE threat IDs post-hoc."""
+    llm = build_chat_model(model_name=model_name, provider=provider, temperature=0.1)
+    sys_p = (
+        "You are an impartial security evaluator comparing STPA-Sec loss scenarios against a generated STRIDE threat list. "
+        "Ignore differences in terminology (e.g., UCA/process-model phrasing vs STRIDE categories). For each STPA-Sec scenario, "
+        "list any STRIDE threat_ids that describe the SAME underlying attack path or failure mechanism; leave the list empty ONLY "
+        "when the STPA-Sec path is genuinely missing from the STRIDE list."
+    )
+    stpa_digest = [
+        {"scenario_id": s["scenario_id"], "attack_stream": s["attack_stream"], "causal_pathway": s["causal_pathway"]}
+        for s in stpa_scenarios
+    ]
+    stride_digest = [
+        {"threat_id": t["threat_id"], "component": t.get("component", ""), "title": t["title"], "description": t.get("description", "")}
+        for t in stride_threats
+    ]
+    usr_p = (
+        f"STPA-Sec Scenarios:\n{json.dumps(stpa_digest, indent=2)}\n\n"
+        f"STRIDE Baseline Threats:\n{json.dumps(stride_digest, indent=2)}\n\n"
+        "Return STPAvsStrideAudit covering every scenario_id."
+    )
+    res = invoke_structured(
+        llm,
+        STPAvsStrideAudit,
+        sys_p,
+        usr_p,
+        tracker=tracker,
+        rate_limiter=rate_limiter,
+        experiment="exp2",
+        setup="stpa_vs_stride_eval",
+        model_name=model_name,
+    )
+    return {c.scenario_id: list(c.equivalent_stride_threat_ids) for c in res.comparisons}
 
 
 def run_exp2(
@@ -293,7 +377,7 @@ def run_exp2(
         stride_texts = [f"{t['title']} ({t['component']}): {t['description']}" for t in stride_threats]
         stride_ids = [t["threat_id"] for t in stride_threats]
 
-        # Measure how many STPA-Sec scenarios overlap with STRIDE vs are unique to STPA-Sec
+        # Deterministic TF-IDF/Jaccard overlap + post-hoc semantic equivalence audit
         overlap = match_predictions_to_reference(
             stpa_texts,
             stride_texts,
@@ -301,8 +385,29 @@ def run_exp2(
             cosine_threshold=0.22,
             token_overlap_threshold=0.25,
         )
-        matched_stpa_indices = {d["pred_index"] for d in overlap["match_details"]}
-        stpa_unique = [stpa_scenarios[i] for i in range(len(stpa_scenarios)) if i not in matched_stpa_indices]
+        tfidf_matched_indices = {d["pred_index"] for d in overlap["match_details"]}
+
+        semantic_map = _compare_stpa_against_stride(
+            stpa_scenarios=stpa_scenarios,
+            stride_threats=stride_threats,
+            model_name=model_name,
+            provider=provider,
+            tracker=tracker,
+            rate_limiter=rate_limiter,
+        )
+        stpa_unique: list[dict[str, Any]] = []
+        for idx, scen in enumerate(stpa_scenarios):
+            sid = scen["scenario_id"]
+            if sid in semantic_map:
+                is_unique = len(semantic_map[sid]) == 0
+                scen["equivalent_stride_threat_ids"] = semantic_map[sid]
+            else:
+                is_unique = idx not in tfidf_matched_indices
+                scen["equivalent_stride_threat_ids"] = []
+            scen["missed_by_component_stride"] = is_unique
+            if is_unique:
+                stpa_unique.append(scen)
+
         no_broken_part_count = sum(1 for s in stpa_scenarios if s.get("non_component_failure_interaction"))
 
         all_runs.append(
@@ -317,6 +422,7 @@ def run_exp2(
                     "no_broken_part_scenarios": no_broken_part_count,
                     "unique_vs_stride_count": len(stpa_unique),
                     "unique_vs_stride_pct": round(len(stpa_unique) / max(1, len(stpa_scenarios)) * 100, 1),
+                    "tfidf_overlap_count": len(tfidf_matched_indices),
                 },
                 "stride_count": len(stride_threats),
                 "stpa_full": stpa_res,

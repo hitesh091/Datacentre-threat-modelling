@@ -470,17 +470,20 @@ def build_sl5_datasets() -> None:
 # ---------------------------------------------------------------------------
 def build_k8s_datasets() -> None:
     reader = PdfReader(RAW / "k8s_reports__Kubernetes_Threat_Model.pdf")
-    findings_raw = "\n".join((reader.pages[i].extract_text() or "") for i in range(26, 53))
+    findings_raw = "\n".join((reader.pages[i].extract_text() or "").replace("\u200b", "") for i in range(26, 53))
 
-    # Extract all 17 TOB-K8S-TM findings cleanly (allowing multi-line titles)
+    # Extract all 17 TOB-K8S-TM findings cleanly without list-number or section-header bleed
     pat = re.compile(
-        r"(\d+)\.\s+((?:(?!Severity:).+\n){1,3}?)"
-        r"Severity:\s*([^\n]+?)\s+Difficulty:\s*([^\n]+)\n"
-        r"Type:\s*([^\n]+?)\s+Finding ID:\s*(TOB-K8S-TM\d+)",
-        re.MULTILINE,
+        r"(?m)^(\d+)\.\s+([^\n]+(?:\n(?!\d+\.\s)(?!Severity:)[^\n]+){0,2})\n"
+        r"\s*Severity:\s*([^\n]+?)\s+Difficulty:\s*([^\n]+)\n"
+        r"\s*Type:\s*([^\n]+?)\s+Finding ID:\s*(TOB-K8S-TM(\d+))",
     )
-    matches = list(pat.finditer(findings_raw))
+    matches = [m for m in pat.finditer(findings_raw) if int(m.group(1)) == int(m.group(7))]
     threats: list[dict[str, Any]] = []
+    section_bleed = re.compile(
+        r"\s*(?:kube-apiserver|etcd|kube-scheduler|KCM and CCM|kubelet|kube-proxy|Container Runtime)\s+findings\b[\s\S]*$",
+        re.IGNORECASE,
+    )
     for idx, m in enumerate(matches):
         num = int(m.group(1))
         title = re.sub(r"\s+", " ", m.group(2)).strip()
@@ -496,7 +499,9 @@ def build_k8s_datasets() -> None:
         desc_m = re.search(r"Description\s*(.*?)(?:Justification|Recommendation|$)", body, re.S)
         rec_m = re.search(r"Recommendation\s*(.*?)(?:References|$)", body, re.S)
         desc = re.sub(r"\s+", " ", desc_m.group(1)).strip() if desc_m else ""
-        rec = re.sub(r"\s+", " ", rec_m.group(1)).strip() if rec_m else ""
+        rec_raw = rec_m.group(1) if rec_m else ""
+        rec_raw = section_bleed.sub("", rec_raw)
+        rec = re.sub(r"\s+", " ", rec_raw).strip()
 
         if num <= 6:
             scope = "Kubernetes-wide"
@@ -542,7 +547,7 @@ def build_k8s_datasets() -> None:
     print(f"Wrote k8s_2019_audit_threats.json: {len(threats)} held-out expert findings")
 
     # Architecture-only documentation (pages 8-26: components, planes, trust zones, dataflows — NO findings!)
-    arch_pages = "\n".join((reader.pages[i].extract_text() or "") for i in range(7, 26))
+    arch_pages = "\n".join((reader.pages[i].extract_text() or "").replace("\u200b", "") for i in range(7, 26))
     arch_doc = (
         "# Kubernetes v1.13.4 Architecture & Component Documentation (Public System Spec)\n\n"
         "Source: Trail of Bits / CNCF Kubernetes Security Audit (2019), Sections: Components, Planes, "
@@ -556,6 +561,71 @@ def build_k8s_datasets() -> None:
 # ---------------------------------------------------------------------------
 # 4. Ground-Truth Hand-Written Threagile YAML Models (Software & Networks Only)
 # ---------------------------------------------------------------------------
+def _gt_tech_asset(
+    asset_id: str,
+    description: str,
+    asset_type: str,
+    technology: str,
+    *,
+    usage: str = "business",
+    internet: bool = False,
+    machine: str = "container",
+    data_processed: list[str] | None = None,
+    data_stored: list[str] | None = None,
+    links: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    return {
+        "id": asset_id,
+        "description": description,
+        "type": asset_type,
+        "technology": technology,
+        "usage": usage,
+        "used_as_client_by_human": asset_type == "external-entity",
+        "out_of_scope": False,
+        "size": "service",
+        "internet": internet,
+        "machine": machine,
+        "encryption": "none",
+        "owner": None,
+        "confidentiality": "confidential",
+        "integrity": "critical",
+        "availability": "critical",
+        "multi_tenant": False,
+        "redundant": False,
+        "custom_developed_parts": False,
+        "data_assets_processed": data_processed or [],
+        "data_assets_stored": data_stored or [],
+        "data_formats_accepted": ["json"],
+        "communication_links": links or {},
+    }
+
+
+def _gt_link(
+    target: str,
+    description: str,
+    protocol: str,
+    authentication: str,
+    authorization: str = "technical-user",
+    *,
+    usage: str = "business",
+    sent: list[str] | None = None,
+    received: list[str] | None = None,
+) -> dict[str, Any]:
+    return {
+        "target": target,
+        "description": description,
+        "protocol": protocol,
+        "authentication": authentication,
+        "authorization": authorization,
+        "vpn": False,
+        "ip_filtered": False,
+        "readonly": False,
+        "usage": usage,
+        "data_assets_sent": sent or [],
+        "data_assets_received": received or [],
+    }
+
+
 def build_threagile_ground_truths() -> None:
     k8s_gt = {
         "threagile_version": "1.0.0",
@@ -568,6 +638,7 @@ def build_threagile_ground_truths() -> None:
                 "id": "cluster-state",
                 "description": "Kubernetes cluster desired and observed object state stored in etcd.",
                 "usage": "business",
+                "quantity": "many",
                 "confidentiality": "confidential",
                 "integrity": "mission-critical",
                 "availability": "mission-critical",
@@ -576,6 +647,7 @@ def build_threagile_ground_truths() -> None:
                 "id": "cluster-secrets",
                 "description": "Kubernetes Secrets, TLS keys, service-account tokens, and bootstrap certificates.",
                 "usage": "devops",
+                "quantity": "few",
                 "confidentiality": "strictly-confidential",
                 "integrity": "mission-critical",
                 "availability": "critical",
@@ -584,160 +656,164 @@ def build_threagile_ground_truths() -> None:
                 "id": "pod-workloads",
                 "description": "Pod specifications, scheduling bindings, and container images.",
                 "usage": "business",
+                "quantity": "many",
                 "confidentiality": "restricted",
                 "integrity": "critical",
                 "availability": "critical",
             },
         },
         "technical_assets": {
-            "kubectl-client": {
-                "id": "kubectl-client",
-                "description": "External user or administrator CLI communicating with kube-apiserver.",
-                "type": "external-entity",
-                "technology": "cli",
-                "usage": "devops",
-                "internet": True,
-                "data_assets_processed": ["pod-workloads", "cluster-secrets"],
-                "communication_links": {
-                    "kubectl-to-apiserver": {
-                        "target": "kube-apiserver",
-                        "protocol": "https",
-                        "authentication": "client-certificate",
-                        "authorization": "enduser-identity-propagation",
-                        "data_assets_sent": ["pod-workloads", "cluster-secrets"],
-                    }
+            "kubectl-client": _gt_tech_asset(
+                "kubectl-client",
+                "External user or administrator CLI communicating with kube-apiserver.",
+                "external-entity",
+                "cli",
+                usage="devops",
+                internet=True,
+                machine="virtual",
+                data_processed=["pod-workloads", "cluster-secrets"],
+                links={
+                    "kubectl-to-apiserver": _gt_link(
+                        "kube-apiserver",
+                        "kubectl REST API requests over TLS",
+                        "https",
+                        "client-certificate",
+                        "end-user-identity-propagation",
+                        usage="devops",
+                        sent=["pod-workloads", "cluster-secrets"],
+                    )
                 },
-            },
-            "kube-apiserver": {
-                "id": "kube-apiserver",
-                "description": "Central API gateway validating and serving REST requests to etcd and control-plane watchers.",
-                "type": "process",
-                "technology": "web-service",
-                "usage": "business",
-                "data_assets_processed": ["cluster-state", "cluster-secrets", "pod-workloads"],
-                "communication_links": {
-                    "apiserver-to-etcd": {
-                        "target": "etcd",
-                        "protocol": "https",
-                        "authentication": "client-certificate",
-                        "data_assets_sent": ["cluster-state", "cluster-secrets"],
-                        "data_assets_received": ["cluster-state", "cluster-secrets"],
-                    },
-                    "apiserver-to-kubelet": {
-                        "target": "kubelet",
-                        "protocol": "https",
-                        "authentication": "client-certificate",
-                        "data_assets_sent": ["pod-workloads", "cluster-secrets"],
-                    },
+            ),
+            "kube-apiserver": _gt_tech_asset(
+                "kube-apiserver",
+                "Central API gateway validating and serving REST requests to etcd and control-plane watchers.",
+                "process",
+                "web-service-rest",
+                data_processed=["cluster-state", "cluster-secrets", "pod-workloads"],
+                links={
+                    "apiserver-to-etcd": _gt_link(
+                        "etcd",
+                        "Cluster state persistence over gRPC/HTTPS",
+                        "https",
+                        "client-certificate",
+                        sent=["cluster-state", "cluster-secrets"],
+                        received=["cluster-state", "cluster-secrets"],
+                    ),
+                    "apiserver-to-kubelet": _gt_link(
+                        "kubelet",
+                        "Pod scheduling and execution control channel",
+                        "https",
+                        "client-certificate",
+                        sent=["pod-workloads", "cluster-secrets"],
+                    ),
                 },
-            },
-            "etcd": {
-                "id": "etcd",
-                "description": "Distributed key-value store persisting cluster state and secrets.",
-                "type": "datastore",
-                "technology": "database",
-                "usage": "business",
-                "data_assets_stored": ["cluster-state", "cluster-secrets"],
-                "communication_links": {},
-            },
-            "kube-scheduler": {
-                "id": "kube-scheduler",
-                "description": "Watches unscheduled Pods via kube-apiserver and assigns them to worker nodes.",
-                "type": "process",
-                "technology": "service-mesh",
-                "usage": "business",
-                "data_assets_processed": ["pod-workloads"],
-                "communication_links": {
-                    "scheduler-to-apiserver": {
-                        "target": "kube-apiserver",
-                        "protocol": "https",
-                        "authentication": "client-certificate",
-                        "data_assets_sent": ["pod-workloads"],
-                        "data_assets_received": ["pod-workloads"],
-                    }
+            ),
+            "etcd": _gt_tech_asset(
+                "etcd",
+                "Distributed key-value store persisting cluster state and secrets.",
+                "datastore",
+                "database",
+                data_stored=["cluster-state", "cluster-secrets"],
+            ),
+            "kube-scheduler": _gt_tech_asset(
+                "kube-scheduler",
+                "Watches unscheduled Pods via kube-apiserver and assigns them to worker nodes.",
+                "process",
+                "scheduler",
+                data_processed=["pod-workloads"],
+                links={
+                    "scheduler-to-apiserver": _gt_link(
+                        "kube-apiserver",
+                        "Pod watch and node-binding updates",
+                        "https",
+                        "client-certificate",
+                        sent=["pod-workloads"],
+                        received=["pod-workloads"],
+                    )
                 },
-            },
-            "kube-controller-manager": {
-                "id": "kube-controller-manager",
-                "description": "Runs core control loops watching cluster state via kube-apiserver.",
-                "type": "process",
-                "technology": "service-mesh",
-                "usage": "business",
-                "data_assets_processed": ["cluster-state", "pod-workloads"],
-                "communication_links": {
-                    "kcm-to-apiserver": {
-                        "target": "kube-apiserver",
-                        "protocol": "https",
-                        "authentication": "client-certificate",
-                        "data_assets_sent": ["cluster-state"],
-                        "data_assets_received": ["cluster-state"],
-                    }
+            ),
+            "kube-controller-manager": _gt_tech_asset(
+                "kube-controller-manager",
+                "Runs core control loops watching cluster state via kube-apiserver.",
+                "process",
+                "service-mesh",
+                data_processed=["cluster-state", "pod-workloads"],
+                links={
+                    "kcm-to-apiserver": _gt_link(
+                        "kube-apiserver",
+                        "Reconciliation watch and status loop",
+                        "https",
+                        "client-certificate",
+                        sent=["cluster-state"],
+                        received=["cluster-state"],
+                    )
                 },
-            },
-            "cloud-controller-manager": {
-                "id": "cloud-controller-manager",
-                "description": "Integrates Kubernetes with underlying cloud provider APIs.",
-                "type": "process",
-                "technology": "service-mesh",
-                "usage": "business",
-                "data_assets_processed": ["cluster-state"],
-                "communication_links": {
-                    "ccm-to-apiserver": {
-                        "target": "kube-apiserver",
-                        "protocol": "https",
-                        "authentication": "client-certificate",
-                        "data_assets_received": ["cluster-state"],
-                    }
+            ),
+            "cloud-controller-manager": _gt_tech_asset(
+                "cloud-controller-manager",
+                "Integrates Kubernetes with underlying cloud provider APIs.",
+                "process",
+                "service-mesh",
+                data_processed=["cluster-state"],
+                links={
+                    "ccm-to-apiserver": _gt_link(
+                        "kube-apiserver",
+                        "Cloud node/route reconciliation loop",
+                        "https",
+                        "client-certificate",
+                        received=["cluster-state"],
+                    )
                 },
-            },
-            "kubelet": {
-                "id": "kubelet",
-                "description": "Worker node agent managing pod lifecycle and container runtime calls.",
-                "type": "process",
-                "technology": "daemon",
-                "usage": "business",
-                "data_assets_processed": ["pod-workloads", "cluster-secrets"],
-                "communication_links": {
-                    "kubelet-to-apiserver": {
-                        "target": "kube-apiserver",
-                        "protocol": "https",
-                        "authentication": "client-certificate",
-                        "data_assets_sent": ["pod-workloads"],
-                        "data_assets_received": ["pod-workloads", "cluster-secrets"],
-                    },
-                    "kubelet-to-cri": {
-                        "target": "container-runtime",
-                        "protocol": "local-ipc",
-                        "authentication": "credentials-in-payload",
-                        "data_assets_sent": ["pod-workloads", "cluster-secrets"],
-                    },
+            ),
+            "kubelet": _gt_tech_asset(
+                "kubelet",
+                "Worker node agent managing pod lifecycle and container runtime calls.",
+                "process",
+                "tool",
+                machine="virtual",
+                data_processed=["pod-workloads", "cluster-secrets"],
+                links={
+                    "kubelet-to-apiserver": _gt_link(
+                        "kube-apiserver",
+                        "Node status and pod watch updates",
+                        "https",
+                        "client-certificate",
+                        sent=["pod-workloads"],
+                        received=["pod-workloads", "cluster-secrets"],
+                    ),
+                    "kubelet-to-cri": _gt_link(
+                        "container-runtime",
+                        "Local gRPC IPC container launch via single-use token",
+                        "inter-process-communication",
+                        "token",
+                        sent=["pod-workloads", "cluster-secrets"],
+                    ),
                 },
-            },
-            "kube-proxy": {
-                "id": "kube-proxy",
-                "description": "Node network proxy managing cluster service VIP and Pod routing.",
-                "type": "process",
-                "technology": "reverse-proxy",
-                "usage": "business",
-                "data_assets_processed": ["cluster-state"],
-                "communication_links": {
-                    "kubeproxy-to-apiserver": {
-                        "target": "kube-apiserver",
-                        "protocol": "https",
-                        "authentication": "client-certificate",
-                        "data_assets_received": ["cluster-state"],
-                    }
+            ),
+            "kube-proxy": _gt_tech_asset(
+                "kube-proxy",
+                "Node network proxy managing cluster service VIP and Pod routing.",
+                "process",
+                "reverse-proxy",
+                data_processed=["cluster-state"],
+                links={
+                    "kubeproxy-to-apiserver": _gt_link(
+                        "kube-apiserver",
+                        "Service/endpoint watch stream",
+                        "https",
+                        "client-certificate",
+                        received=["cluster-state"],
+                    )
                 },
-            },
-            "container-runtime": {
-                "id": "container-runtime",
-                "description": "Container Runtime Interface executing workloads on worker nodes.",
-                "type": "process",
-                "technology": "container-platform",
-                "usage": "business",
-                "data_assets_processed": ["pod-workloads", "cluster-secrets"],
-                "communication_links": {},
-            },
+            ),
+            "container-runtime": _gt_tech_asset(
+                "container-runtime",
+                "Container Runtime Interface executing workloads on worker nodes.",
+                "process",
+                "container-platform",
+                machine="virtual",
+                data_processed=["pod-workloads", "cluster-secrets"],
+            ),
         },
         "trust_boundaries": {
             "external-client-zone": {
@@ -745,6 +821,7 @@ def build_threagile_ground_truths() -> None:
                 "description": "Untrusted external operator/client network outside the cluster.",
                 "type": "network-cloud-provider",
                 "technical_assets_inside": ["kubectl-client"],
+                "trust_boundaries_nested": [],
             },
             "master-control-plane-zone": {
                 "id": "master-control-plane-zone",
@@ -757,12 +834,14 @@ def build_threagile_ground_truths() -> None:
                     "kube-controller-manager",
                     "cloud-controller-manager",
                 ],
+                "trust_boundaries_nested": [],
             },
             "worker-node-zone": {
                 "id": "worker-node-zone",
                 "description": "Worker node zone running node agents and pod runtimes.",
                 "type": "execution-environment",
                 "technical_assets_inside": ["kubelet", "kube-proxy", "container-runtime"],
+                "trust_boundaries_nested": [],
             },
         },
         "shared_runtimes": {},
@@ -779,6 +858,7 @@ def build_threagile_ground_truths() -> None:
                 "id": "covered-model-weights",
                 "description": "Frontier AI model parameters stored and processed solely inside Weight Enclaves.",
                 "usage": "business",
+                "quantity": "very-many",
                 "confidentiality": "strictly-confidential",
                 "integrity": "mission-critical",
                 "availability": "mission-critical",
@@ -787,6 +867,7 @@ def build_threagile_ground_truths() -> None:
                 "id": "training-datasets",
                 "description": "Curated training datasets transferred across quarantine review into SL5 Network.",
                 "usage": "business",
+                "quantity": "very-many",
                 "confidentiality": "confidential",
                 "integrity": "mission-critical",
                 "availability": "critical",
@@ -795,6 +876,7 @@ def build_threagile_ground_truths() -> None:
                 "id": "cryptographic-keys",
                 "description": "HSM/accelerator root-of-trust and post-quantum inter-facility encryption keys.",
                 "usage": "devops",
+                "quantity": "very-few",
                 "confidentiality": "strictly-confidential",
                 "integrity": "mission-critical",
                 "availability": "critical",
@@ -803,117 +885,128 @@ def build_threagile_ground_truths() -> None:
                 "id": "signed-ml-code",
                 "description": "Cryptographically signed training and inference binaries approved for Weight Enclave execution.",
                 "usage": "devops",
+                "quantity": "few",
                 "confidentiality": "restricted",
                 "integrity": "mission-critical",
                 "availability": "critical",
             },
         },
         "technical_assets": {
-            "black-zone-ingress-gateway": {
-                "id": "black-zone-ingress-gateway",
-                "description": "External/Black Zone staging source with zero direct network path to SL5 Network (media/air-gap transfer only).",
-                "type": "external-entity",
-                "technology": "gateway",
-                "usage": "devops",
-                "data_assets_processed": ["training-datasets", "signed-ml-code"],
-                "communication_links": {
-                    "airgap-media-import": {
-                        "target": "quarantine-review-service",
-                        "protocol": "physical-media-import",
-                        "authentication": "two-person-dual-auth",
-                        "data_assets_sent": ["training-datasets", "signed-ml-code"],
-                    }
+            "black-zone-ingress-gateway": _gt_tech_asset(
+                "black-zone-ingress-gateway",
+                "External/Black Zone staging source with zero direct network path to SL5 Network (media/air-gap transfer only).",
+                "external-entity",
+                "gateway",
+                usage="devops",
+                machine="physical",
+                data_processed=["training-datasets", "signed-ml-code"],
+                links={
+                    "airgap-media-import": _gt_link(
+                        "quarantine-review-service",
+                        "Offline physical-media import across air-gap with two-person dual authorization",
+                        "local-file-access",
+                        "two-factor",
+                        usage="devops",
+                        sent=["training-datasets", "signed-ml-code"],
+                    )
                 },
-            },
-            "quarantine-review-service": {
-                "id": "quarantine-review-service",
-                "description": "Air-gapped inspection and malware/adversarial-content scanning gateway inside SL5 Network.",
-                "type": "process",
-                "technology": "gateway",
-                "usage": "devops",
-                "data_assets_processed": ["training-datasets", "signed-ml-code"],
-                "communication_links": {
-                    "quarantine-to-rd-cluster": {
-                        "target": "sl5-rd-compute",
-                        "protocol": "https",
-                        "authentication": "client-certificate",
-                        "data_assets_sent": ["training-datasets", "signed-ml-code"],
-                    }
+            ),
+            "quarantine-review-service": _gt_tech_asset(
+                "quarantine-review-service",
+                "Air-gapped inspection and malware/adversarial-content scanning gateway inside SL5 Network.",
+                "process",
+                "gateway",
+                usage="devops",
+                machine="physical",
+                data_processed=["training-datasets", "signed-ml-code"],
+                links={
+                    "quarantine-to-rd-cluster": _gt_link(
+                        "sl5-rd-compute",
+                        "Screened dataset and signed-code promotion into SL5 R&D compute",
+                        "https",
+                        "client-certificate",
+                        usage="devops",
+                        sent=["training-datasets", "signed-ml-code"],
+                    )
                 },
-            },
-            "sl5-rd-compute": {
-                "id": "sl5-rd-compute",
-                "description": "Confined R&D cluster in broader SL5 Network outside Weight Enclaves.",
-                "type": "process",
-                "technology": "compute-cluster",
-                "usage": "business",
-                "data_assets_processed": ["training-datasets", "signed-ml-code"],
-                "communication_links": {
-                    "rd-to-enclave-guard": {
-                        "target": "enclave-bandwidth-guard",
-                        "protocol": "https",
-                        "authentication": "two-person-dual-auth",
-                        "data_assets_sent": ["signed-ml-code", "training-datasets"],
-                    },
-                    "site-to-site-encryptor": {
-                        "target": "remote-sl5-office-gateway",
-                        "protocol": "ipsec-dual-inline-pqc",
-                        "authentication": "client-certificate",
-                        "data_assets_sent": ["signed-ml-code"],
-                    },
+            ),
+            "sl5-rd-compute": _gt_tech_asset(
+                "sl5-rd-compute",
+                "Confined R&D cluster in broader SL5 Network outside Weight Enclaves.",
+                "process",
+                "application-server",
+                machine="physical",
+                data_processed=["training-datasets", "signed-ml-code"],
+                links={
+                    "rd-to-enclave-guard": _gt_link(
+                        "enclave-bandwidth-guard",
+                        "Signed-job and dataset submission through dual-auth enclave guard",
+                        "https",
+                        "two-factor",
+                        sent=["signed-ml-code", "training-datasets"],
+                    ),
+                    "site-to-site-encryptor": _gt_link(
+                        "remote-sl5-office-gateway",
+                        "Inter-facility tunnel protected by dual inline post-quantum encryptors",
+                        "binary-encrypted",
+                        "client-certificate",
+                        sent=["signed-ml-code"],
+                    ),
                 },
-            },
-            "remote-sl5-office-gateway": {
-                "id": "remote-sl5-office-gateway",
-                "description": "Remote SL5 office Red Zone terminal connected via dual inline post-quantum encryptors.",
-                "type": "process",
-                "technology": "gateway",
-                "usage": "business",
-                "data_assets_processed": ["signed-ml-code"],
-                "communication_links": {},
-            },
-            "enclave-bandwidth-guard": {
-                "id": "enclave-bandwidth-guard",
-                "description": "Hardware-enforced outbound bandwidth limiter and code-signing verifier at Weight Enclave boundary.",
-                "type": "process",
-                "technology": "gateway",
-                "usage": "devops",
-                "data_assets_processed": ["signed-ml-code", "training-datasets"],
-                "communication_links": {
-                    "guard-to-accelerators": {
-                        "target": "weight-enclave-accelerators",
-                        "protocol": "encrypted-fabric",
-                        "authentication": "hardware-attestation",
-                        "data_assets_sent": ["signed-ml-code", "training-datasets"],
-                    }
+            ),
+            "remote-sl5-office-gateway": _gt_tech_asset(
+                "remote-sl5-office-gateway",
+                "Remote SL5 office Red Zone terminal connected via dual inline post-quantum encryptors.",
+                "process",
+                "gateway",
+                machine="physical",
+                data_processed=["signed-ml-code"],
+            ),
+            "enclave-bandwidth-guard": _gt_tech_asset(
+                "enclave-bandwidth-guard",
+                "Hardware-enforced outbound bandwidth limiter and code-signing verifier at Weight Enclave boundary.",
+                "process",
+                "gateway",
+                usage="devops",
+                machine="physical",
+                data_processed=["signed-ml-code", "training-datasets"],
+                links={
+                    "guard-to-accelerators": _gt_link(
+                        "weight-enclave-accelerators",
+                        "Hardware-attested encrypted fabric inside Weight Enclave",
+                        "binary-encrypted",
+                        "client-certificate",
+                        usage="devops",
+                        sent=["signed-ml-code", "training-datasets"],
+                    )
                 },
-            },
-            "weight-enclave-accelerators": {
-                "id": "weight-enclave-accelerators",
-                "description": "Hardened AI accelerators with integrated root-of-trust, device-controlled memory isolation, and interconnect encryption.",
-                "type": "process",
-                "technology": "compute-cluster",
-                "usage": "business",
-                "data_assets_processed": ["covered-model-weights", "cryptographic-keys", "signed-ml-code"],
-                "communication_links": {
-                    "accelerators-to-weight-store": {
-                        "target": "weight-enclave-storage",
-                        "protocol": "encrypted-fabric",
-                        "authentication": "hardware-attestation",
-                        "data_assets_sent": ["covered-model-weights"],
-                        "data_assets_received": ["covered-model-weights", "cryptographic-keys"],
-                    }
+            ),
+            "weight-enclave-accelerators": _gt_tech_asset(
+                "weight-enclave-accelerators",
+                "Hardened AI accelerators with integrated root-of-trust, device-controlled memory isolation, and interconnect encryption.",
+                "process",
+                "ai",
+                machine="physical",
+                data_processed=["covered-model-weights", "cryptographic-keys", "signed-ml-code"],
+                links={
+                    "accelerators-to-weight-store": _gt_link(
+                        "weight-enclave-storage",
+                        "Encrypted accelerator-to-checkpoint storage fabric with hardware attestation",
+                        "binary-encrypted",
+                        "client-certificate",
+                        sent=["covered-model-weights"],
+                        received=["covered-model-weights", "cryptographic-keys"],
+                    )
                 },
-            },
-            "weight-enclave-storage": {
-                "id": "weight-enclave-storage",
-                "description": "Encrypted checkpoint and cryptographic key storage inside single-facility Weight Enclave.",
-                "type": "datastore",
-                "technology": "database",
-                "usage": "business",
-                "data_assets_stored": ["covered-model-weights", "cryptographic-keys"],
-                "communication_links": {},
-            },
+            ),
+            "weight-enclave-storage": _gt_tech_asset(
+                "weight-enclave-storage",
+                "Encrypted checkpoint and cryptographic key storage inside single-facility Weight Enclave.",
+                "datastore",
+                "database",
+                machine="physical",
+                data_stored=["covered-model-weights", "cryptographic-keys"],
+            ),
         },
         "trust_boundaries": {
             "black-zone": {
@@ -921,18 +1014,21 @@ def build_threagile_ground_truths() -> None:
                 "description": "Network-isolated untrusted zone outside SL5 Network.",
                 "type": "network-on-prem",
                 "technical_assets_inside": ["black-zone-ingress-gateway"],
+                "trust_boundaries_nested": [],
             },
             "sl5-network-zone": {
                 "id": "sl5-network-zone",
                 "description": "Air-gapped SL5 Red Zone network hosting R&D operations and inter-facility links.",
                 "type": "network-on-prem",
                 "technical_assets_inside": ["quarantine-review-service", "sl5-rd-compute", "remote-sl5-office-gateway"],
+                "trust_boundaries_nested": [],
             },
             "weight-enclave-zone": {
                 "id": "weight-enclave-zone",
                 "description": "Single-facility isolated Weight Enclave running allow-by-exception signed code on hardened accelerators.",
                 "type": "execution-environment",
                 "technical_assets_inside": ["enclave-bandwidth-guard", "weight-enclave-accelerators", "weight-enclave-storage"],
+                "trust_boundaries_nested": [],
             },
         },
         "shared_runtimes": {},
