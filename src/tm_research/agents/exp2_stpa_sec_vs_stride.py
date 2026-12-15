@@ -19,9 +19,11 @@ LangGraph Workflows
 Inputs, Evaluation & Outputs (`run_exp2`)
 -----------------------------------------
 - **Input:** `data/processed/sl5_notional_facility.md`.
-- **Comparison:** Matches STPA-Sec scenarios against STRIDE threats via
-  `match_predictions_to_reference()` to quantify `unique_vs_stride_count` and
-  `no_broken_part_scenarios`.
+- **Comparison:** Evaluates STPA-Sec scenarios against STRIDE threats using:
+  (1) **Check 1 (Primary):** Post-hoc semantic equivalence audit (`_compare_stpa_against_stride`)
+      to quantify `unique_vs_stride_count` and `no_broken_part_scenarios`.
+  (2) **Check 2 (Fallback & Reference):** Deterministic TF-IDF/Jaccard overlap via
+      `match_predictions_to_reference()` if Check 1 omits a `scenario_id`, plus `tfidf_overlap_count`.
 - **Output:** `results/runs/exp2_results.json`.
 
 Findings (Observed System Baseline & Live Run Status)
@@ -373,20 +375,7 @@ def run_exp2(
         stpa_scenarios = stpa_res["loss_scenarios"]
         stride_threats = stride_res["stride_report"].get("threats", [])
 
-        stpa_texts = [f"{s['uca_id']} {s['attack_stream']}: {s['causal_pathway']}" for s in stpa_scenarios]
-        stride_texts = [f"{t['title']} ({t['component']}): {t['description']}" for t in stride_threats]
-        stride_ids = [t["threat_id"] for t in stride_threats]
-
-        # Deterministic TF-IDF/Jaccard overlap + post-hoc semantic equivalence audit
-        overlap = match_predictions_to_reference(
-            stpa_texts,
-            stride_texts,
-            stride_ids,
-            cosine_threshold=0.22,
-            token_overlap_threshold=0.25,
-        )
-        tfidf_matched_indices = {d["pred_index"] for d in overlap["match_details"]}
-
+        # Check 1 (Primary): Post-hoc semantic equivalence audit
         semantic_map = _compare_stpa_against_stride(
             stpa_scenarios=stpa_scenarios,
             stride_threats=stride_threats,
@@ -395,6 +384,19 @@ def run_exp2(
             tracker=tracker,
             rate_limiter=rate_limiter,
         )
+
+        # Check 2 (Fallback & Sanity Reference): Deterministic TF-IDF/Jaccard overlap
+        stpa_texts = [f"{s['uca_id']} {s['attack_stream']}: {s['causal_pathway']}" for s in stpa_scenarios]
+        stride_texts = [f"{t['title']} ({t['component']}): {t['description']}" for t in stride_threats]
+        stride_ids = [t["threat_id"] for t in stride_threats]
+        overlap = match_predictions_to_reference(
+            stpa_texts,
+            stride_texts,
+            stride_ids,
+            cosine_threshold=0.22,
+            token_overlap_threshold=0.25,
+        )
+        tfidf_matched_indices = {d["pred_index"] for d in overlap["match_details"]}
         stpa_unique: list[dict[str, Any]] = []
         for idx, scen in enumerate(stpa_scenarios):
             sid = scen["scenario_id"]
