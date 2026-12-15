@@ -10,10 +10,22 @@ LangGraph Topologies (`build_exp1_graph`, State=`Exp1State`)
 -----------------------------------------------------------
 1. `single_prompt`:
    `START -> generate -> END`
+   - *What:* Single-shot LLM call generating 15-22 threats directly from the architecture docs.
+   - *Why:* Acts as the naive baseline to measure how much an unguided one-pass prompt misses
+     or fluctuates across repeated runs.
 2. `stride_checklist`:
-   `START -> control_plane_stride -> worker_stride -> END` (2-pass STRIDE sweep)
+   `START -> control_plane_stride -> worker_stride -> END`
+   - *What:* Two-pass STRIDE sweep—Pass 1 covers system defaults & control plane; Pass 2 covers
+     worker nodes, runtime, and local IPC while avoiding Pass 1 duplicates.
+   - *Why:* Tests whether splitting by architectural layer + STRIDE categories reduces blind spots
+     and stabilizes agreement compared to one overloaded prompt.
 3. `generator_reviewer`:
-   `START -> generator -> reviewer --(revision_count < 1)--> reviewer -> END`
+   `START -> generator -> reviewer --(needs_revision & revision_count < 1)--> refiner -> END`
+   (or `--(done)--> END` if no revision is needed)
+   - *What:* Drafts threats (`generator`), runs a skeptical audit (`reviewer`) for missing areas,
+     unexamined defaults, and unsupported drafts, then conditionally refines once (`refiner`).
+   - *Why:* Separates generation from critique to test whether an independent review loop raises
+     held-out recall while cutting hallucinated threats (`invalid_rate`).
 
 Benchmark & Metrics (`run_exp1`)
 --------------------------------
@@ -24,6 +36,15 @@ Benchmark & Metrics (`run_exp1`)
   - `exp1_results.json`: Coverage mean/std across `n_runs`, Pairwise Jaccard, Fleiss' kappa.
   - `exp1_extra_threats_hand_audit.csv`: Unmatched Run-1 predictions exported for manual
     `invalid_rate` grading (`VALID_NOVEL | DUPLICATE | INVALID_HALLUCINATED`).
+- **Why These Metrics Were Selected:**
+  - *Coverage Mean & Std Dev:* Measures real recall against the 17 expert findings and run-to-run
+    score stability (an agent scoring high once but fluctuating wildly isn't trustworthy).
+  - *Pairwise Jaccard:* Catches set-level drift that raw coverage hides—two runs can both hit
+    50% while finding completely different subsets of the 17 findings.
+  - *Fleiss' kappa:* Quantifies chance-corrected agreement across `N` runs on which of the 17
+    findings are found vs. missed, avoiding inflated agreement when hit rates are skewed.
+  - *Manual `invalid_rate` (`exp1_extra_threats_hand_audit.csv`):* Prevents gaming recall by
+    flooding noisy threats and avoids penalizing valid new findings not in the 17-item truth list.
 
 Findings (Observed Ground Truth & Live Run Status)
 ------------------------------------------------
