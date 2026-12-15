@@ -400,7 +400,7 @@ def build_complete_guide(author: str, affiliation: str) -> dict[str, Any]:
     e2_h = exp2["runs"][-1]
     e3_h_sl5 = [r for r in exp3["runs"] if "hydrogen" in r["model"] and r["system"] == "sl5_ai_facility"][0]
     e4_h = exp4["runs"][-1]
-    e5_h_dc = [r for r in exp5["runs"] if "hydrogen" in r["model"] and r["architecture"] == "d_cipher_planner_executors"][0]
+    e5_h_dc = [r for r in exp5["runs"] if "hydrogen" in r["model"] and r["architecture"] == "domain_specialists"][0]
 
     exec_headers = ["Research Component", "Exact Verified Corpus / Setup", "Headline Dry-Run Metric & Method Finding"]
     exec_rows = [
@@ -713,7 +713,7 @@ def build_complete_guide(author: str, affiliation: str) -> dict[str, Any]:
 
     pdf.sec_head("8.1 Why Non-Destructive Critics Beat Pruning & How D-CIPHER Scales")
     pdf.para(
-        "Experiment 5 withholds all 38 RAND vector descriptions and provides ONLY RAND's 9 high-level category names (at RAND's conceptual abstraction level—zero exploit payloads). Crucially, the Evidence-Critic in generator_critic and d_cipher_planner_executors is forbidden from deleting nodes: every branch stays visible tagged documented, plausible, or speculative. Across four topologies (single_prompt, plan_and_execute, 2-round generator_critic, and D-CIPHER split Cyber/AI vs Physical/Supply/HUMINT executors), D-CIPHER achieves top recall at lower token cost than 2-pass refinement.",
+        "Experiment 5 withholds all 38 RAND vector descriptions and provides ONLY RAND's 9 high-level category names (at RAND's conceptual abstraction level—zero exploit payloads). Crucially, the Evidence-Critic in generator_critic and domain_specialists is forbidden from deleting nodes: every branch stays visible tagged documented, plausible, or speculative. Across four topologies (single_prompt, plan_and_execute, 2-round generator_critic, and domain_specialists splitting Cyber/AI vs Physical/Supply/HUMINT executors per D-CIPHER), domain_specialists achieves top recall at lower token cost than 2-pass refinement.",
     )
 
     e5_rows = [

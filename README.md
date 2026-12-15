@@ -280,18 +280,18 @@ gemini-4-hydrogen-dryrun,SI-7(15),SI,V05,indirect,0.71,[SI-7(15)] SI-3(10)/SI-4 
 
 ### Experiment 5 Results: Attack Trees That Argue Back & 4-Architecture Bake-Off
 
-Executed **22 LangGraph calls** across **4 architectures × 2 models** given *only* RAND's 9 category titles. As confirmed on `exp5_gemini-4-hydrogen-dryrun_generator_critic_tree.mmd`, the `Evidence-Critic` node retained **100% of speculative and plausible branches** without deletion while raising RAND-38 coverage from `28.9%–36.8%` (`single_prompt`) to `57.9%–65.8%` (`d_cipher_planner_executors`). Notably, **`d_cipher_planner_executors` matched or beat the two-round `generator_critic` recall while consuming ~26% fewer tokens**.
+Executed **22 LangGraph calls** across **4 architectures × 2 models** given *only* RAND's 9 category titles. As confirmed on `exp5_gemini-4-hydrogen-dryrun_generator_critic_tree.mmd`, the `Evidence-Critic` node retained **100% of speculative and plausible branches** without deletion while raising RAND-38 coverage from `28.9%–36.8%` (`single_prompt`) to `57.9%–65.8%` (`domain_specialists`). Notably, **`domain_specialists` matched or beat the two-round `generator_critic` recall while consuming ~26% fewer tokens**.
 
 | Model (Dry-Run Stub) | LangGraph Architecture | Tree Nodes | RAND-38 Coverage (Hits) | Evidence Labels (`Doc / Plaus / Spec`) | Total Tokens | Norm. Cost (USD) |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
 | `gemini-3.8-flash-dryrun` | `single_prompt` | `21` | **28.9%** (`11 / 38`) | `17 / 3 / 1` | `2,248` | `$0.0075` |
 | `gemini-3.8-flash-dryrun` | `plan_and_execute` | `25` | **39.5%** (`15 / 38`) | `20 / 4 / 1` | `3,155` | `$0.0096` |
 | `gemini-3.8-flash-dryrun` | `generator_critic` | `29` | **47.4%** (`18 / 38`) | `20 / 6 / 3` | `14,965` | `$0.0339` |
-| `gemini-3.8-flash-dryrun` | `d_cipher_planner_executors` | `38` | **57.9%** (`22 / 38`) | `26 / 11 / 1` | `11,852` | `$0.0293` |
+| `gemini-3.8-flash-dryrun` | `domain_specialists` | `38` | **57.9%** (`22 / 38`) | `26 / 11 / 1` | `11,852` | `$0.0293` |
 | `gemini-4-hydrogen-dryrun` | `single_prompt` | `24` | **36.8%** (`14 / 38`) | `19 / 4 / 1` | `2,660` | `$0.0174` |
 | `gemini-4-hydrogen-dryrun` | `plan_and_execute` | `30` | **47.4%** (`18 / 38`) | `24 / 5 / 1` | `3,899` | `$0.0235` |
 | `gemini-4-hydrogen-dryrun` | `generator_critic` | `39` | **57.9%** (`22 / 38`) | `24 / 11 / 4` | `17,873` | `$0.0822` |
-| `gemini-4-hydrogen-dryrun` | `d_cipher_planner_executors` | `44` | **65.8%** (`25 / 38`) | `27 / 12 / 5` | `13,059` | `$0.0650` |
+| `gemini-4-hydrogen-dryrun` | `domain_specialists` | `44` | **65.8%** (`25 / 38`) | `27 / 12 / 5` | `13,059` | `$0.0650` |
 
 ![Figure 5: Architecture Bake-Off — Attack-Vector Recall vs. Token Cost](results/figures/fig5_exp5_bakeoff_pareto.png)
 

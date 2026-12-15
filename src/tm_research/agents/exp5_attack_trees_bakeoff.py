@@ -15,7 +15,7 @@ LangGraph Topologies (`build_exp5_graph`, State=`TreeBakeoffState`)
 3. `generator_critic`: `START -> generator -> critic -> refiner -> critic -> END`
    (`evidence_critic_node` preserves ALL nodes—never deletes speculative branches—and cites
    `PUBLIC_EVIDENCE_DIGEST` from RAND, SL5, CISA, GTIG, and Anthropic advisories)
-4. `d_cipher_planner_executors`: `START -> planner -> exec_cyber_ai -> exec_phys_supply_humint -> critic_merge -> END`
+4. `domain_specialists`: `START -> planner -> exec_cyber_ai -> exec_phys_supply_humint -> critic_merge -> END`
 
 Safety & Outputs (`run_exp5`)
 -----------------------------
@@ -97,7 +97,7 @@ def _tree_to_mermaid(bundle: dict[str, Any]) -> str:
 
 
 def build_exp5_graph(
-    setup_name: Literal["single_prompt", "plan_and_execute", "generator_critic", "d_cipher_planner_executors"],
+    setup_name: Literal["single_prompt", "plan_and_execute", "generator_critic", "domain_specialists"],
     *,
     model_name: str,
     provider: str | None,
@@ -306,7 +306,7 @@ def build_exp5_graph(
         g.add_edge("generator", "critic")
         g.add_conditional_edges("critic", _route_critic, {"refine": "refiner", "done": END})
         g.add_edge("refiner", "critic")
-    elif setup_name == "d_cipher_planner_executors":
+    elif setup_name == "domain_specialists":
         g.add_node("planner", planner_node)
         g.add_node(
             "exec_cyber_ai",
@@ -356,11 +356,11 @@ def run_exp5(
     ref_ids = [v["vector_id"] for v in vectors]
     ref_texts = [f"{v['category']} - {v['name']}: {v['appendix_a_excerpt'][:300]}" for v in vectors]
 
-    architectures: list[Literal["single_prompt", "plan_and_execute", "generator_critic", "d_cipher_planner_executors"]] = [
+    architectures: list[Literal["single_prompt", "plan_and_execute", "generator_critic", "domain_specialists"]] = [
         "single_prompt",
         "plan_and_execute",
         "generator_critic",
-        "d_cipher_planner_executors",
+        "domain_specialists",
     ]
 
     bakeoff_rows: list[dict[str, Any]] = []
@@ -402,7 +402,7 @@ def run_exp5(
             total_cost = round(sum(c.estimated_cost_usd for c in arch_calls), 6)
             total_latency = round(sum(c.latency_s for c in arch_calls), 3)
 
-            if arch in ("generator_critic", "d_cipher_planner_executors"):
+            if arch in ("generator_critic", "domain_specialists"):
                 mmd_path = output_dir / f"exp5_{model_name}_{arch}_tree.mmd"
                 mmd_path.write_text(_tree_to_mermaid(bundle), encoding="utf-8")
 

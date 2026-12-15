@@ -84,4 +84,4 @@ If an LLM only prints a generic STRIDE checklist for a web API, it misses most o
   - **`speculative`**: Hypothetical or weak path kept visible for red-team awareness.
 - **How we test & answer it (`exp5_attack_trees_bakeoff.py`):**
   - **Leakage-Free Setup:** The Generator receives **ONLY RAND's 9 category names**—never the 38 specific vector names—and operates strictly at RAND's conceptual defensive level (zero exploit payloads!).
-  - **4-Architecture Bake-Off (Track 2 / Either Track, PDF p. 27):** Compares `single_prompt` vs. `plan_and_execute` vs. `generator_critic` vs. `d_cipher_planner_executors` (D-CIPHER Planner + specialized Cyber/AI and Physical/Supply/HUMINT Executors + Critic) and plots **Coverage of RAND's 38 Vectors (Quality) vs. Token Cost & Latency**!
+  - **4-Architecture Bake-Off (Track 2 / Either Track, PDF p. 27):** Compares `single_prompt` vs. `plan_and_execute` vs. `generator_critic` vs. `domain_specialists` (D-CIPHER Planner + specialized Cyber/AI and Physical/Supply/HUMINT Executors + Critic) and plots **Coverage of RAND's 38 Vectors (Quality) vs. Token Cost & Latency**!

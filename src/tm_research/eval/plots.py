@@ -193,7 +193,7 @@ def plot_exp5(runs_dir: Path, fig_dir: Path) -> Path | None:
         "single_prompt": "#64748b",
         "plan_and_execute": "#2563eb",
         "generator_critic": "#059669",
-        "d_cipher_planner_executors": "#dc2626",
+        "domain_specialists": "#dc2626",
     }
     markers = ["o", "D", "^", "s"]
     unique_models = list(dict.fromkeys(r["model"] for r in runs))
@@ -228,7 +228,7 @@ def plot_exp5(runs_dir: Path, fig_dir: Path) -> Path | None:
             "single_prompt": "single",
             "plan_and_execute": "plan+exec",
             "generator_critic": "gen+critic",
-            "d_cipher_planner_executors": "D-CIPHER",
+            "domain_specialists": "specialists",
         }.get(arch, arch)
         ax.annotate(
             f"{short_model} | {short_arch} ({yk:.0f}%)",

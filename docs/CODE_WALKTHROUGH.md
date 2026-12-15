@@ -158,6 +158,19 @@ This document explains **what is going on inside every single script and module*
   - `_plan_to_threagile_dict` compiles the Pydantic model into Threagile YAML.
   - `validate_node` checks schema structure, dangling target/asset IDs, and physical/human keyword leaks.
   - `run_exp3` evaluates the final YAML against hand-written Kubernetes and SL5 ground-truth YAML models (`Precision`, `Recall`, `F1` across `data_assets`, `technical_assets`, `trust_boundaries`, `communication_links`).
+- **How the Repair Retry Works (`retries < 2`):**
+  - `extract_node` runs once (`retries = 0`); if `validate_node` reports zero schema `errors` and zero `non_software_leaks`, `repair_node` is skipped completely (`retries_used = 0`).
+  - If either fails and `retries < 2`, `repair_node` feeds the validator's errors/warnings back to the LLM, recompiles `yaml_dict`, increments `retries`, and re-runs `validate_node` (so `Schema Valid` in the table reflects the **final post-repair** check, not pass 1).
+  - *Why `Repair Retries = 1` in the dry run:* `DryRunStubLLM` intentionally injects one pass-1 physical/human leak (`cluster-personnel` / `scif-mantrap-door`) so the `validate -> repair -> validate` cycle is genuinely exercised rather than bypassed.
+- **How Scoring Works (`score_threagile_against_ground_truth` in `src/tm_research/eval/metrics.py`):**
+  1. **Pull 4 string lists from both `pred_yaml` and `gt_yaml` (Ground truth yaml):** Dictionary keys for `data_assets`, `technical_assets`, and `trust_boundaries`, plus formatted flow strings (`"{src} to {tgt} {link_name} {protocol}"`) for `communication_links` (ignoring boilerplate fields like `machine` or `owner`).
+  2. **Fuzzy 1-to-1 matching (`_prf` → `match_predictions_to_reference`):** Replaces `-` with spaces and matches each predicted item to at most one ground-truth item if TF-IDF cosine `>= 0.25` **or** content-word Jaccard `>= 0.33` (so minor naming differences like `k8s-api-server` vs. `kube-apiserver` still match, without letting one broad item claim multiple targets).
+  3. **Precision, Recall, F1 & Macro F1:** Calculated separately for each of the 4 buckets (`data_assets`, `technical_assets`, `trust_boundaries`, and `communication_links`):
+     - `precision = matched / pred_count` — catches hallucinated, over-split, or out-of-scope entities by measuring how many predicted items belong in the reference model.
+     - `recall = matched / gt_count` — directly answers Q3 ("what share of a hand-written model does it get right?") by measuring ground-truth coverage.
+     - `f1 = 2 * precision * recall / (precision + recall)` — balances completeness against noise so a model cannot game recall by spamming items or precision by listing only one obvious item.
+     - `macro_f1` = unweighted average of the 4 bucket F1 scores (`data_assets`, `technical_assets`, `trust_boundaries`, `communication_links`) — gives each structural layer equal weight so larger buckets (links/assets) do not drown out smaller ones (boundaries).
+  4. **Mini-Example (`sl5_ai_facility` on `gemini-3.8-flash-dryrun`):** `pred_yaml` found `3` of `4` `data_assets` (missing `signed-ml-code`): `precision = 3/3 = 1.0`, `recall = 3/4 = 0.75`, `f1 = 0.8571`. Averaged with Tech (`0.9231`), Boundary (`1.0`), and Flow (`0.9091`), `macro_f1 = 0.9223`.
 - **Results / Findings (Offline Dry Run, 8 calls):** All runs triggered the `validate -> repair -> validate` loop (`retries_used = 1`) on pass 1 to strip leaked physical/human items (`cluster-personnel`, `scif-mantrap-door`), achieving `100%` schema validity (`0` leaks) against `threagile_schema.json`:
 
   | Model (Dry-Run Stub) | Benchmark System | Schema Valid | Repair Retries | Non-SW Leaks | Data F1 | Tech F1 | Boundary F1 | Flow F1 | Macro F1 |
@@ -170,12 +183,20 @@ This document explains **what is going on inside every single script and module*
 - **Outcome:** Produces schema-verified Threagile YAML models, entity-level F1 metrics (`exp3_results.json`), and `fig3_exp3_threagile_f1.png`, showing the automated validation-and-repair loop reliably enforces Threagile's software/network boundary.
 
 ### `exp4_sl5_rand_mapper.py` (Screenshot Q4)
+> **In plain English:** Can an AI play the role of a security auditor to cross-reference a "defense checklist" against an "attack checklist," show its work step by step, and spot what defenses are missing?
+
 - **Graph Topology (Iterative Family Loop + Auditor):**
   `START -> map_family --(next family if current_idx < 12)--> map_family -> audit_icd_and_gaps -> END`
-- **What happens inside:**
-  - Processes the 60 SL5 controls family by family (preventing context overload and mapping hallucinations), then maps Section 2 ICD 705 facility requirements.
-  - Identifies all RAND vectors lacking `direct` control coverage and classifies them into deliberate SL5 v0.1 short-lead-time exclusions vs. genuine gaps.
-  - Exports `exp4_<model>_mapping_matrix.csv` (full row-by-row table) and `exp4_<model>_random_audit_sample.csv` (30 stratified random rows for expert human error-rate auditing).
+- **What happens inside (Cross-Referencing Defense Controls vs. Attack Vectors):**
+  - **Two checklists compared:** Maps the **66 SL5 defenses** (60 NIST SP 800-53 overlay controls + 6 ICD 705 facility rules) onto **RAND's 38 model-weight attack vectors** (`V01`–`V38`).
+  - **1. Map controls → attacks (family by family):** Processes the 60 SL5 controls across 12 families (`AC`–`SI`, avoiding 60-control context overload) plus the 6 ICD 705 blocks, tagging each link with `coverage_strength` (`direct | partial | indirect`), `rationale`, and `confidence`.
+  - **2. Separate deliberate exclusions from real gaps:** Lists every RAND vector lacking `direct` coverage and classifies whether it is a deliberate SL5 v0.1 long-lead-time scope choice (e.g., short-lead API/runtime attacks) or a genuine blind spot (`exp4_results.json`).
+  - **3. Measure where the AI goes wrong:** Exports the full auditable table (`exp4_<model>_mapping_matrix.csv`) alongside a **30-row stratified sample** (`exp4_<model>_random_audit_sample.csv`) with blank `human_verdict` columns (`CORRECT | FALSE_POSITIVE | OVERSTATED | WRONG_VECTOR`) for expert error-rate checking.
+- **Where LLMs Go Wrong & How `exp4` Catches It:**
+  - *Overstating weak links (`OVERSTATED`):* Labeling broad governance/detection controls (`PM-12`, `IR-4`) as `direct` blocks; mitigated by only counting `direct` hits as covered in `audit_icd_and_gaps_node` and stratifying `sample_mappings_for_human_audit` across `coverage_strength`.
+  - *Wishful/confused mappings (`FALSE_POSITIVE` / `WRONG_VECTOR`):* Keyword-matching on-prem controls onto API attacks (`V19`/`V20`) or mixing similar vectors (`V01` vs. `V02`, `V34`–`V36`); surfaced in the 30-row expert audit sheet.
+  - *Scope vs. gap confusion:* Treating intentional SL5 v0.1 long-lead omissions as blind spots; separated explicitly into `deliberate_short_lead_time_exclusion`, `partial_residual_gap`, and `uncovered_gap` (`GapAuditResult`).
+  - *Hallucinated IDs & long-context drops:* Mitigated by looping over 12 families (`map_family_node`) and stripping/logging any ID outside `V01`–`V38` (`invalid_vector_links_dropped`).
 - **Results / Findings (Offline Dry Run, 28 calls):** Mapped all **66** defensive controls (`60` SL5 + `6` ICD 705) onto RAND's **38** attack vectors, isolating the **11** vectors lacking direct v0.1 coverage:
 
   | Model (Dry-Run Stub) | Controls Mapped | Total Links | Direct Coverage (/38) | Any Coverage (/38) | Completely Uncovered | Gap Breakdown (11 lacking direct hit) |
@@ -183,29 +204,48 @@ This document explains **what is going on inside every single script and module*
   | `gemini-3.8-flash-dryrun` | 66 | 114 | **27 / 38** | 31 / 38 | 7 | `2` uncovered (`V19, V20`), `4` partial-residual (`V03, V04, V10, V26`), `5` scope-excluded (`V02, V05, V29, V30, V37`) |
   | `gemini-4-hydrogen-dryrun` | 66 | 315 | **27 / 38** | 32 / 38 | 6 | `2` uncovered (`V19, V20`), `4` partial-residual (`V03, V04, V10, V26`), `5` scope-excluded (`V02, V05, V29, V30, V37`) |
 
+  - **What `Total Links` means:** `total_mapping_links` (`exp4_sl5_rand_mapper.py#L329`) is the total count of valid `(control_id, vector_id)` mapping rows generated across all `66` controls (`60` SL5 + `6` ICD 705)—which is also the exact number of rows written into `exp4_<model>_mapping_matrix.csv`. Because the relationship is many-to-many (one control can mitigate several RAND vectors, and one RAND vector can be mitigated by several controls), `Total Links` (`114` / `315`) is larger than both `66` controls and `38` vectors.
+
 - **Outcome:** Generates the full auditable coverage matrix (`exp4_results.json`, `exp4_<model>_mapping_matrix.csv`), `fig4_exp4_sl5_rand_heatmap.png`, and a stratified 30-row human audit sheet (`exp4_<model>_random_audit_sample.csv`) to measure mapping error rates once live runs complete.
+- **Key Takeaway (Making Control-to-Threat Mapping Auditable):**
+  - *Workflow design:* Splitting 66 controls across 12 families + requiring graded `direct | partial | indirect` strength + rationales turns a noisy one-shot LLM dump into a verifiable compliance matrix.
+  - *SL5 v0.1 security picture (dry run):* SL5 + ICD 705 directly covers long-lead-time physical, cryptographic, supply-chain, and personnel vectors (`27/38`), while the remaining `11` split into deliberate short-lead exclusions, partial-residual risks (`V03, V04, V10, V26`), and genuine AI-specific gaps like API extraction/distillation (`V19, V20`).
+  - *Built-in skepticism:* Because LLMs can still overstate weak controls or confuse vector IDs, the pipeline pairs automated gap auditing with a 30-row stratified human audit sample to measure the actual mapping error rate on live runs.
 
 ### `exp5_attack_trees_bakeoff.py` (Screenshot Q5 + Architecture Bake-Off)
+> **In plain English:** If you ask AI agents to brainstorm all the ways an attacker could steal AI model weights from a data center, does a multi-agent setup (like one agent drafting an "attack tree" and a second agent critiquing/expanding it) catch real threats that a single AI prompt misses?
+
+- **How the Test Works (Zero Answer-Key Leakage):**
+  - **What's an attack tree?** A branching diagram starting with one goal at the top (*"Steal AI model weights"*) and splitting into every step/path an attacker could take to pull it off.
+  - **Why add a Critic & withhold the 38 answers:** Generators are given **only RAND's 9 broad category names** (never the 38 specific vector names, preventing test leakage), while `evidence_critic_node` labels every branch `documented | plausible | speculative` without deleting speculative ideas.
+  - **How it's graded:** Each topology's final tree is scored against RAND's held-out **38 attack vectors** (`RAND-38 Coverage`) alongside total tokens and USD cost.
 - **Graph Topologies Compared on the Exact Same Task:**
   1. `single_prompt`: `START -> single_prompt -> END`
   2. `plan_and_execute`: `START -> planner -> executor -> END`
   3. `generator_critic` (*Attack Trees That Argue Back*): `START -> generator -> critic -> refiner -> critic -> END`
-  4. `d_cipher_planner_executors` (D-CIPHER pattern): `START -> planner -> exec_cyber_ai -> exec_phys_supply_humint -> critic_merge -> END`
-- **Safety & Integrity Guarantees:** Generators receive *only* RAND's 9 category names (zero leakage of the 38 target vectors) and stay strictly at RAND's conceptual defensive level. The Critic preserves *all* nodes (never deletes speculative ideas) and labels each `documented | plausible | speculative`. Exports Mermaid trees (`.mmd`) and Pareto cost-vs-quality data.
-- **Results / Findings (Offline Dry Run, 22 calls):** The non-destructive Critic kept `100%` of plausible and speculative branches, and `d_cipher_planner_executors` beat `generator_critic` coverage while using ~21%–27% fewer tokens:
+  4. `domain_specialists` (D-CIPHER pattern): `START -> planner -> exec_cyber_ai -> exec_phys_supply_humint -> critic_merge -> END`
+- **Evaluation (`run_exp5`):**
+  1. **RAND-38 Recall (`match_predictions_to_reference` in `src/tm_research/eval/metrics.py`):** Formats each generated tree node as `"{category} - {title}: {mechanism_summary}"` and matches it 1-to-1 against the 38 held-out RAND vector descriptions (`"{category} - {name}: {appendix_a_excerpt[:300]}"` from `rand_38_vectors.json`) using TF-IDF cosine `>= 0.18` or content-token Jaccard `>= 0.20`, returning `rand_coverage` and `matched_vector_count / 38`.
+  2. **Evidence-Label Audit:** Counts how many nodes `evidence_critic_node` preserved under each tag (`documented`, `plausible`, `speculative`) to verify zero speculative pruning.
+  3. **Cost & Latency Telemetry:** Sums `total_tokens`, `estimated_cost_usd`, and `total_latency_s` across every LLM call made for that architecture (`tracker.calls`) to plot the Quality-vs.-Cost Pareto frontier (`fig5_exp5_bakeoff_pareto.png`), and exports Mermaid trees (`.mmd`) for `generator_critic` and `domain_specialists`.
+- **Results / Findings (Offline Dry Run, 22 calls):** The non-destructive Critic kept `100%` of plausible and speculative branches, and `domain_specialists` beat `generator_critic` coverage while using ~21%–27% fewer tokens:
 
   | Model (Dry-Run Stub) | Architecture | Tree Nodes | RAND-38 Coverage (Hits) | Evidence Labels (`Doc/Plaus/Spec`) | Total Tokens | Norm. Cost (USD) |
   | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
   | `gemini-3.8-flash-dryrun` | `single_prompt` | 21 | 28.9% (`11/38`) | `17 / 3 / 1` | 2,248 | $0.0075 |
   | `gemini-3.8-flash-dryrun` | `plan_and_execute` | 25 | 39.5% (`15/38`) | `20 / 4 / 1` | 3,155 | $0.0096 |
   | `gemini-3.8-flash-dryrun` | `generator_critic` | 29 | 47.4% (`18/38`) | `20 / 6 / 3` | 14,965 | $0.0339 |
-  | `gemini-3.8-flash-dryrun` | `d_cipher_planner_executors` | 38 | **57.9%** (`22/38`) | `26 / 11 / 1` | 11,852 | $0.0293 |
+  | `gemini-3.8-flash-dryrun` | `domain_specialists` | 38 | **57.9%** (`22/38`) | `26 / 11 / 1` | 11,852 | $0.0293 |
   | `gemini-4-hydrogen-dryrun` | `single_prompt` | 24 | 36.8% (`14/38`) | `19 / 4 / 1` | 2,660 | $0.0174 |
   | `gemini-4-hydrogen-dryrun` | `plan_and_execute` | 30 | 47.4% (`18/38`) | `24 / 5 / 1` | 3,899 | $0.0235 |
   | `gemini-4-hydrogen-dryrun` | `generator_critic` | 39 | 57.9% (`22/38`) | `24 / 11 / 4` | 17,873 | $0.0822 |
-  | `gemini-4-hydrogen-dryrun` | `d_cipher_planner_executors` | 44 | **65.8%** (`25/38`) | `27 / 12 / 5` | 13,059 | $0.0650 |
+  | `gemini-4-hydrogen-dryrun` | `domain_specialists` | 44 | **65.8%** (`25/38`) | `27 / 12 / 5` | 13,059 | $0.0650 |
 
 - **Outcome:** Outputs evidence-tagged Mermaid attack trees (`.mmd`), token-cost Pareto telemetry (`exp5_results.json`), and `fig5_exp5_bakeoff_pareto.png`, identifying the specialized D-CIPHER planner-executor split as the highest recall-per-token topology for live testing.
+- **Key Takeaway (Structure Beats Single-Pass Prompting — With Specialization Winning the Cost/Quality Tradeoff):**
+  - *Multi-agent structure unlocks missed paths:* In the offline dry run, moving from a single prompt to multi-step topologies boosted RAND-38 recall from `28.9% → 57.9%` (`3.8-flash-dryrun`) and `36.8% → 65.8%` (`4-hydrogen-dryrun`) even with zero vector names leaked.
+  - *Non-destructive critique keeps speculative value:* Because `evidence_critic_node` labels rather than deletes branches (`documented | plausible | speculative`), plausible/speculative ideas survive for human review instead of being filtered out prematurely.
+  - *Domain-split executors beat brute-force loops:* `domain_specialists` outperformed `generator_critic` on recall (`+7.9%` to `+10.5%`) **and** used ~21%–27% fewer tokens because it splits cyber/AI vs. physical/supply-chain/HUMINT upfront and runs the Critic only once at the end (whereas `generator_critic` runs the Critic twice). Live Gemini runs (`scripts/run_all.py --experiments exp5`) remain pending to confirm this Pareto curve on real inference.
 
 ---
 
