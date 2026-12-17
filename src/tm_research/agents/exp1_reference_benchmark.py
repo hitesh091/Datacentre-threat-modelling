@@ -1,63 +1,71 @@
-"""Experiment 1 (Screenshot Q1): Multi-Setup & Multi-Run Reference Threat-Modelling Benchmark.
+"""Experiment 1 (Screenshot Q1): Benchmarking LLM Threat Models Against an Expert Audit.
 
-Research Question
------------------
-If several models and LangGraph agent setups threat-model the same reference system,
-how much of a held-out expert threat list does each find, how many extra threats are
-invalid when checked by hand, and how much do repeated runs agree?
+Research Questions
+----------------
+If we ask AI agents to threat-model Kubernetes three times, how many of the 17 real
+vulnerabilities found by human auditors do they catch, how consistent are their answers
+across repeated runs, and how many extra threats turn out to be false alarms?
 
-LangGraph Topologies (`build_exp1_graph`, State=`Exp1State`)
------------------------------------------------------------
-1. `single_prompt`:
-   `START -> generate -> END`
-   - *What:* Single-shot LLM call generating 15-22 threats directly from the architecture docs.
-   - *Why:* Acts as the naive baseline to measure how much an unguided one-pass prompt misses
-     or fluctuates across repeated runs.
-2. `stride_checklist`:
-   `START -> control_plane_stride -> worker_stride -> END`
-   - *What:* Two-pass STRIDE sweep—Pass 1 covers system defaults & control plane; Pass 2 covers
-     worker nodes, runtime, and local IPC while avoiding Pass 1 duplicates.
-   - *Why:* Tests whether splitting by architectural layer + STRIDE categories reduces blind spots
-     and stabilizes agreement compared to one overloaded prompt.
-3. `generator_reviewer`:
-   `START -> generator -> reviewer --(needs_revision & revision_count < 1)--> refiner -> END`
-   (or `--(done)--> END` if no revision is needed)
-   - *What:* Drafts threats (`generator`), runs a skeptical audit (`reviewer`) for missing areas,
-     unexamined defaults, and unsupported drafts, then conditionally refines once (`refiner`).
-   - *Why:* Separates generation from critique to test whether an independent review loop raises
-     held-out recall while cutting hallucinated threats (`invalid_rate`).
+How It Works (`build_exp1_graph`, State=`Exp1State`)
+---------------------------------------------------
+Compares three LangGraph workflows on the exact same architecture docs:
+1. `single_prompt`: `START -> generate -> END`
+   - One-shot baseline asking for 15-22 threats at once.
+2. `stride_checklist`: `START -> control_plane_stride -> worker_stride -> END`
+   - Two-pass STRIDE sweep: Pass 1 checks system defaults & control plane; Pass 2 checks
+     worker nodes, container runtime, and local IPC while avoiding duplicates.
+3. `generator_reviewer`: `START -> generator -> reviewer --(needs_revision & revision_count < 1)--> refiner -> END`
+   - Drafts threats (`generator`), has a skeptical auditor flag gaps and weak claims
+     (`reviewer`), and refines once (`refiner`) if needed (otherwise routes straight to `END`).
 
-Benchmark & Metrics (`run_exp1`)
---------------------------------
-- **Input:** `data/processed/k8s_public_arch_docs.md` (Kubernetes v1.13.4 docs, pp. 8-26).
-- **Held-Out Truth:** 17 Trail of Bits findings (`TOB-K8S-TM01`..`TM17`) in
+Inputs, Scoring & Outputs (`run_exp1`)
+--------------------------------------
+- **Input:** `data/processed/k8s_public_arch_docs.md` (Kubernetes v1.13.4 docs, pp. 8-26;
+  strictly excludes the 17 audit findings so there is no answer leakage).
+- **Answer Key:** 17 Trail of Bits findings (`TOB-K8S-TM01`..`TM17`) in
   `data/processed/k8s_2019_audit_threats.json`.
-- **Outputs (`results/runs/`):**
-  - `exp1_results.json`: Coverage mean/std across `n_runs`, Pairwise Jaccard, Fleiss' kappa.
-  - `exp1_extra_threats_hand_audit.csv`: Unmatched Run-1 predictions exported for manual
-    `invalid_rate` grading (`VALID_NOVEL | DUPLICATE | INVALID_HALLUCINATED`).
-- **Why These Metrics Were Selected:**
-  - *Coverage Mean & Std Dev:* Measures real recall against the 17 expert findings and run-to-run
-    score stability (an agent scoring high once but fluctuating wildly isn't trustworthy).
-  - *Pairwise Jaccard:* Catches set-level drift that raw coverage hides—two runs can both hit
-    50% while finding completely different subsets of the 17 findings.
-  - *Fleiss' kappa:* Quantifies chance-corrected agreement across `N` runs on which of the 17
-    findings are found vs. missed, avoiding inflated agreement when hit rates are skewed.
-  - *Manual `invalid_rate` (`exp1_extra_threats_hand_audit.csv`):* Prevents gaming recall by
-    flooding noisy threats and avoids penalizing valid new findings not in the 17-item truth list.
+- **Why Each Metric Is Tracked:**
+  - *Mean Coverage & Std Dev:* Share of the 17 findings caught across `n_runs` (default 3)
+    and how much that score swings from run to run.
+  - *Pairwise Jaccard:* Checks whether repeated runs find the *same* subset of threats
+    (two runs can both score 50% while catching completely different items).
+  - *Fleiss' kappa:* Measures chance-corrected agreement across all runs on which items
+    are caught vs. missed.
+  - *Manual `invalid_rate` (`exp1_extra_threats_hand_audit.csv`):* Exports Run-1 predictions
+    that did not match the 17 held-out items so a human can mark each `VALID_NOVEL`,
+    `DUPLICATE`, or `INVALID_HALLUCINATED`.
+- **Outputs (`results/runs/`):** `exp1_results.json` and `exp1_extra_threats_hand_audit.csv`.
 
-Findings (Observed Ground Truth & Live Run Status)
-------------------------------------------------
-- **Held-Out Baseline Verified (`data/processed/k8s_2019_audit_threats.json`):** 17 expert
-  findings across 7 scopes (`Kubernetes-wide: 7`, `etcd / kube-scheduler: 4`, `kubelet: 2`,
-  `kube-apiserver: 1`, `kube-controller-manager & cloud-controller-manager: 1`,
-  `kube-proxy: 1`, `Container Runtime: 1`); 0 finding IDs leaked in `k8s_public_arch_docs.md`.
-- **Prior Literature Reference:** General-purpose LLMs match or beat domain-adapted LLMs
-  on STRIDE classification (AbdulGhaffar & Matrawy, 2025; Pourhanifeh et al., 2026),
-  motivating our multi-setup discovery & repeated-run agreement benchmark.
-- **Live Gemini Runs:** `PENDING` (`results/runs/exp1_results.json` not yet generated;
-  run `python scripts/run_all.py --experiments exp1` with Gemini configured to record
-  empirical coverage, Jaccard, Fleiss' kappa, and `invalid_rate`).
+Key Takeaway
+------------
+- Separating generation from an independent review loop (`generator_reviewer`) beat
+  `single_prompt` and `stride_checklist` in the offline dry run (`51.0%` vs. `29.4%` on
+  `3.8-flash-dryrun`; `74.5%` vs. `37.3%` on `4-hydrogen-dryrun`) while raising run-to-run
+  Pairwise Jaccard up to `0.9259–0.9487` (`Fleiss' kappa` `0.8111–0.9215`); live Gemini runs
+  plus manual `invalid_rate` auditing are still needed to confirm real-model quality.
+
+Sample Output (`results/runs/exp1_results.json` -> `summaries[0]`)
+------------------------------------------------------------------
+```json
+{
+  "model": "gemini-3.8-flash-dryrun",
+  "setup": "single_prompt",
+  "n_runs": 3,
+  "mean_coverage": 0.2941,
+  "std_coverage": 0.048,
+  "run_coverages": [0.3529, 0.2353, 0.2941],
+  "pairwise_jaccard": 0.7667,
+  "fleiss_kappa": 0.8111,
+  "mean_predicted_count": 6.0,
+  "runs": [
+    {
+      "run": 1,
+      "score": {"matched_ref_ids": ["TOB-K8S-TM02", "..."], "coverage": 0.3529, "precision_against_ref": 0.8571},
+      "threats": [{"threat_id": "K-02", "title": "Insecure TLS by default...", "...": "..."}]
+    }
+  ]
+}
+```
 """
 
 from __future__ import annotations

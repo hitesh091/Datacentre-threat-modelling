@@ -44,38 +44,38 @@ This document explains **what is going on inside every single script and module*
 
 ## 3. The Five LangGraph Agentic Workflows (`src/tm_research/agents/`)
 
-> **Run Scope Note:** Quantitative findings below reflect the executed offline dry run (`scripts/dryrun_all.py` using `DryRunStubLLM`: `98` total calls, `390,641` tokens, `$0.976225` normalized USD cost as documented in `README.md`). Live Gemini runs (`scripts/run_all.py`) remain pending.
+> **Run Scope Note:** Quantitative findings below reflect the executed offline dry run (`scripts/dryrun_all.py` using `DryRunStubLLM`: `108` total calls, `601,153` tokens, `$1.2407` normalized USD cost as logged in `results/runs/usage_telemetry.json`). Live Gemini runs (`scripts/run_all.py`) remain pending.
 
 ### `exp1_reference_benchmark.py` (Screenshot Q1)
 - **Graph Topologies (`StateGraph(Exp1State)`):**
   - `single_prompt`: `START -> generate -> END`
   - `stride_checklist`: `START -> control_plane_stride -> worker_stride -> END`
-  - `generator_reviewer`: `START -> generator -> reviewer --(conditional: revision_count < 1)--> reviewer -> END`
+  - `generator_reviewer`: `START -> generator -> reviewer --(needs_revision & revision_count < 1)--> refiner -> END` (else `--(done)--> END`)
 - **Evaluation:** Runs `N` repeated passes (`n_runs=3`) per model & setup over `k8s_public_arch_docs.md`, scores coverage against the 17 held-out Trail of Bits findings that human auditors found, computes repeated-run **Pairwise Jaccard** & **Fleiss' kappa**, and exports all unmatched threats to `exp1_extra_threats_hand_audit.csv` for manual `invalid_rate` inspection.
-- **Results / Findings (Offline Dry Run, 30 calls):** Adding a structured review pass (`generator_reviewer`) consistently beat `single_prompt` and `stride_checklist` on both held-out recall and repeat-run agreement:
+- **Results / Findings (Offline Dry Run, 36 calls):** Adding a structured review pass (`generator_reviewer`) consistently beat `single_prompt` and `stride_checklist` on held-out recall:
 
   | Model (Dry-Run Stub) | Setup | Mean Coverage (Hits/17) | Std Dev | Pairwise Jaccard | Fleiss' κappa |
   | :--- | :--- | :---: | :---: | :---: | :---: |
   | `gemini-3.8-flash-dryrun` | `single_prompt` | 29.4% (`[6, 4, 5]/17`) | 4.8% | 0.7667 | 0.8111 |
   | `gemini-3.8-flash-dryrun` | `stride_checklist` | 33.3% (`[6, 6, 5]/17`) | 2.8% | 0.8889 | 0.9118 |
-  | `gemini-3.8-flash-dryrun` | `generator_reviewer` | **51.0%** (`[8, 9, 9]/17`) | 2.8% | 0.9259 | 0.9215 |
+  | `gemini-3.8-flash-dryrun` | `generator_reviewer` | **51.0%** (`[9, 8, 9]/17`) | 2.8% | 0.9259 | 0.9215 |
   | `gemini-4-hydrogen-dryrun` | `single_prompt` | 37.3% (`[7, 6, 6]/17`) | 2.8% | 0.9048 | 0.9161 |
   | `gemini-4-hydrogen-dryrun` | `stride_checklist` | 45.1% (`[8, 8, 7]/17`) | 2.8% | 0.9167 | 0.9208 |
-  | `gemini-4-hydrogen-dryrun` | `generator_reviewer` | **74.5%** (`[12, 13, 13]/17`) | 2.8% | 0.9487 | 0.8968 |
+  | `gemini-4-hydrogen-dryrun` | `generator_reviewer` | **76.5%** (`[13, 13, 13]/17`) | 0.0% | 0.9048 | 0.7821 |
 
 - **Outcome (Answering All 3 Q1 Sub-Questions — Offline Dry Run; Live Gemini Pending):**
   1. **How much of the held-out list (`17` Trail of Bits findings) does each find?**
      - `gemini-3.8-flash-dryrun`: `29.4%` (`single_prompt`) → `33.3%` (`stride_checklist`) → **`51.0%`** (`generator_reviewer`).
-     - `gemini-4-hydrogen-dryrun`: `37.3%` (`single_prompt`) → `45.1%` (`stride_checklist`) → **`74.5%`** (`generator_reviewer`).
+     - `gemini-4-hydrogen-dryrun`: `37.3%` (`single_prompt`) → `45.1%` (`stride_checklist`) → **`76.5%`** (`generator_reviewer`).
   2. **How many of its other threats turn out invalid when checked by hand?**
      - Exports **30 unmatched Run-1 predictions** to `exp1_extra_threats_hand_audit.csv` (`1` / `8` / `4` for `3.8-flash-dryrun` and `3` / `10` / `4` for `4-hydrogen-dryrun` across `single_prompt` / `stride_checklist` / `generator_reviewer`).
      - Actual `invalid_rate` (`VALID_NOVEL | DUPLICATE | INVALID_HALLUCINATED`) is **pending human review** (`human_verdict` column awaits manual grading on live Gemini outputs).
   3. **How much do repeated runs (`N=3`) agree?**
-     - Structured setups substantially stabilize repeat runs: Pairwise Jaccard rises from `0.7667` → **`0.9259`** on `3.8-flash-dryrun` (`0.9048`–`0.9487` on `4-hydrogen-dryrun`), with Fleiss' κ between **`0.8111` and `0.9215`** (`exp1_results.json`, `fig1_exp1_coverage_agreement.png`).
+     - Structured setups reach Pairwise Jaccard up to **`0.9259`** on `3.8-flash-dryrun` (`0.9048`–`0.9167` on `4-hydrogen-dryrun`), with Fleiss' κ between **`0.7821` and `0.9215`** (`exp1_results.json`, `fig1_exp1_coverage_agreement.png`).
 
 ### `exp2_stpa_sec_vs_stride.py` (Screenshot Q2)
 - **Graph Topologies:**
-  - `stride_baseline (missed inadverent /unintentional missile launch)`: Single-pass component STRIDE (`START -> stride_analyze -> END`).
+  - `stride_baseline`: Two-pass STRIDE baseline covering digital/machine and socio-physical streams (`START -> stride_digital -> stride_socio_physical -> END`).
   - `stpa_sec (new model to beat stride baseline)`: Faithful 4-stage sequential Young & Leveson (2014) pipeline:
     `START -> step1_losses_hazards -> step2_control_structure -> step3_ucas (4 guidewords) -> step4_loss_scenarios -> END`
 - **What makes it unique:** Step 4 explicitly models feedback spoofing, timing races, and authorized-operation composition across the 5 SL5 streams, flagging `non_component_failure_interaction` ("no broken part") paths and comparing them against STRIDE's output to quantify unique discovery. Inside `exp2_results.json`, `run_exp2()` records both raw outputs (`stride_full` and `stpa_full`) and links every STPA-Sec scenario (`LS-01`…) back to STRIDE (`S-01`…):
@@ -134,21 +134,21 @@ This document explains **what is going on inside every single script and module*
       - **`S-02`:** *"**Tampering** with **Quarantine Review Gateway** parsers: Crafted dataset package **tampers** with **quarantine gateway buffer** to gain **privilege**."*
       - **Jaccard (`0.2273` — misses `0.25`):** Treats every word equally. Extra wording on both sides (`telemetry`, `packets`, `shards` vs. `parsers`, `crafted`, `dataset`, `package`) inflates the total unique word count, shrinking the matching share below 25%.
       - **TF-IDF (`0.3145` — passes `0.22`):** Gives heavy weight to rare shared terms (`quarantine`, `gateway`, `buffer`, `privilege`) and 2-word phrases (`quarantine_review`, `review_gateway`), while down-weighting extra surrounding words—so the core match still comes through clearly.
-- **Results / Findings (Offline Dry Run, 10 calls):** `stpa_sec` surfaced `72.7%`–`76.9%` unique cross-stream `"no broken part"` scenarios (such as cumulative weight leakage across individually authorized bandwidth windows) missed by component STRIDE:
+- **Results / Findings (Offline Dry Run, 14 calls):** `stpa_sec` surfaced `63.6%`–`69.2%` unique cross-stream `"no broken part"` scenarios (such as cumulative weight leakage across individually authorized bandwidth windows) missed by component STRIDE:
 
   | Model (Dry-Run Stub) | STRIDE Threats | STPA-Sec (Losses/Hazards/Loops/UCAs) | STPA-Sec Scenarios | Unique vs. STRIDE | "No Broken Part" Paths |
   | :--- | :---: | :---: | :---: | :---: | :---: |
-  | `gemini-3.8-flash-dryrun` | 10 | `4 / 6 / 8 / 10` | 11 | **8 (`72.7%`)** | 8 |
-  | `gemini-4-hydrogen-dryrun` | 11 | `4 / 6 / 8 / 10` | 13 | **10 (`76.9%`)** | 10 |
+  | `gemini-3.8-flash-dryrun` | 10 | `4 / 6 / 8 / 10` | 11 | **7 (`63.6%`)** | 8 |
+  | `gemini-4-hydrogen-dryrun` | 11 | `4 / 6 / 8 / 10` | 13 | **9 (`69.2%`)** | 10 |
 
-  - **Main takeaway:** Normal STRIDE caught ordinary component bugs (`LS-09`, `LS-10`, `LS-11`), while almost every unique path STPA-Sec uncovered was a `"no broken part" (even though every machine, lock, program output worked)` timing or cross-team interaction flaw that component checklists miss.
+  - **Main takeaway:** Normal STRIDE caught ordinary component bugs (`LS-09`, `LS-10`, `LS-11`) plus the TEMPEST power side-channel (`LS-05`), while every unique path STPA-Sec uncovered (`7` on Flash, `9` on Hydrogen) was a `"no broken part"` timing or cross-team interaction flaw that component checklists miss.
 
 - **Outcome (Answering Both Q2 Sub-Questions — Offline Dry Run; Live Gemini Pending):**
   1. **Can an LLM run STPA-Sec on a notional reference system (`sl5_notional_facility.md`)?**
      - Structurally verified via the 4-stage sequential LangGraph workflow (`Losses/Hazards -> Control Structure -> 4-Guideword UCAs -> Loss Scenarios`), generating `4` losses, `6` hazards, `8` cross-stream control loops, `10` UCAs, and `11`–`13` schema-valid causal loss scenarios in the offline dry run.
      - Live Gemini inference (`scripts/run_all.py --experiments exp2`) remains pending to measure real-model accuracy/consistency without human-in-the-loop correction (Qi et al., 2025).
   2. **Does it find attack paths that a STRIDE threat model of the same system misses?**
-     - In the dry run, **`72.7%`** (`8/11` on `gemini-3.8-flash-dryrun`) and **`76.9%`** (`10/13` on `gemini-4-hydrogen-dryrun`) of STPA-Sec scenarios were unique paths missed by component STRIDE (`10`–`11` threats)—every one flagged as a `"no broken part"` interaction/timing path (such as cumulative weight leakage across valid per-minute bandwidth windows while all components operate per spec; `exp2_results.json`, `fig2_exp2_stpa_vs_stride.png`).
+     - In the dry run, **`63.6%`** (`7/11` on `gemini-3.8-flash-dryrun`) and **`69.2%`** (`9/13` on `gemini-4-hydrogen-dryrun`) of STPA-Sec scenarios were unique paths missed by 2-pass STRIDE (`10`–`11` threats)—every one flagged as a `"no broken part"` interaction/timing path (such as cumulative weight leakage across valid per-minute bandwidth windows while all components operate per spec; `exp2_results.json`, `fig2_exp2_stpa_vs_stride.png`).
 
 ### `exp3_threagile_extractor.py` (Screenshot Q3)
 - **Graph Topology (Cyclic Extraction + Repair):**
@@ -175,9 +175,9 @@ This document explains **what is going on inside every single script and module*
 
   | Model (Dry-Run Stub) | Benchmark System | Schema Valid | Repair Retries | Non-SW Leaks | Data F1 | Tech F1 | Boundary F1 | Flow F1 | Macro F1 |
   | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-  | `gemini-3.8-flash-dryrun` | `kubernetes_v1_13` | True | 1 | 0 | 1.000 | 1.000 | 1.000 | 0.923 | **0.981** |
+  | `gemini-3.8-flash-dryrun` | `kubernetes_v1_13` | True | 1 | 0 | 1.000 | 0.875 | 1.000 | 0.875 | **0.938** |
   | `gemini-3.8-flash-dryrun` | `sl5_ai_facility` | True | 1 | 0 | 0.857 | 0.923 | 1.000 | 0.909 | **0.922** |
-  | `gemini-4-hydrogen-dryrun` | `kubernetes_v1_13` | True | 1 | 0 | 1.000 | 1.000 | 1.000 | 0.941 | **0.985** |
+  | `gemini-4-hydrogen-dryrun` | `kubernetes_v1_13` | True | 1 | 0 | 1.000 | 1.000 | 1.000 | 1.000 | **1.000** |
   | `gemini-4-hydrogen-dryrun` | `sl5_ai_facility` | True | 1 | 0 | 1.000 | 1.000 | 1.000 | 1.000 | **1.000** |
 
 - **Outcome:** Produces schema-verified Threagile YAML models, entity-level F1 metrics (`exp3_results.json`), and `fig3_exp3_threagile_f1.png`, showing the automated validation-and-repair loop reliably enforces Threagile's software/network boundary.
@@ -223,29 +223,29 @@ This document explains **what is going on inside every single script and module*
   1. `single_prompt`: `START -> single_prompt -> END`
   2. `plan_and_execute`: `START -> planner -> executor -> END`
   3. `generator_critic` (*Attack Trees That Argue Back*): `START -> generator -> critic -> refiner -> critic -> END`
-  4. `domain_specialists` (D-CIPHER pattern): `START -> planner -> exec_cyber_ai -> exec_phys_supply_humint -> critic_merge -> END`
+  4. `domain_specialists` (D-CIPHER pattern): `START -> planner -> [exec_cyber_ai || exec_phys_supply_humint] -> critic_merge -> END`
 - **Evaluation (`run_exp5`):**
   1. **RAND-38 Recall (`match_predictions_to_reference` in `src/tm_research/eval/metrics.py`):** Formats each generated tree node as `"{category} - {title}: {mechanism_summary}"` and matches it 1-to-1 against the 38 held-out RAND vector descriptions (`"{category} - {name}: {appendix_a_excerpt[:300]}"` from `rand_38_vectors.json`) using TF-IDF cosine `>= 0.18` or content-token Jaccard `>= 0.20`, returning `rand_coverage` and `matched_vector_count / 38`.
   2. **Evidence-Label Audit:** Counts how many nodes `evidence_critic_node` preserved under each tag (`documented`, `plausible`, `speculative`) to verify zero speculative pruning.
   3. **Cost & Latency Telemetry:** Sums `total_tokens`, `estimated_cost_usd`, and `total_latency_s` across every LLM call made for that architecture (`tracker.calls`) to plot the Quality-vs.-Cost Pareto frontier (`fig5_exp5_bakeoff_pareto.png`), and exports Mermaid trees (`.mmd`) for `generator_critic` and `domain_specialists`.
-- **Results / Findings (Offline Dry Run, 22 calls):** The non-destructive Critic kept `100%` of plausible and speculative branches, and `domain_specialists` beat `generator_critic` coverage while using ~21%–27% fewer tokens:
+- **Results / Findings (Offline Dry Run, 22 calls):** The non-destructive Critic kept `100%` of plausible and speculative branches, and `domain_specialists` beat `generator_critic` coverage while using ~16%–22% fewer tokens:
 
   | Model (Dry-Run Stub) | Architecture | Tree Nodes | RAND-38 Coverage (Hits) | Evidence Labels (`Doc/Plaus/Spec`) | Total Tokens | Norm. Cost (USD) |
   | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
   | `gemini-3.8-flash-dryrun` | `single_prompt` | 21 | 28.9% (`11/38`) | `17 / 3 / 1` | 2,248 | $0.0075 |
   | `gemini-3.8-flash-dryrun` | `plan_and_execute` | 25 | 39.5% (`15/38`) | `20 / 4 / 1` | 3,155 | $0.0096 |
-  | `gemini-3.8-flash-dryrun` | `generator_critic` | 29 | 47.4% (`18/38`) | `20 / 6 / 3` | 14,965 | $0.0339 |
-  | `gemini-3.8-flash-dryrun` | `domain_specialists` | 38 | **57.9%** (`22/38`) | `26 / 11 / 1` | 11,852 | $0.0293 |
+  | `gemini-3.8-flash-dryrun` | `generator_critic` | 29 | 47.4% (`18/38`) | `20 / 6 / 3` | 15,046 | $0.0340 |
+  | `gemini-3.8-flash-dryrun` | `domain_specialists` | 38 | **57.9%** (`22/38`) | `26 / 11 / 1` | 12,608 | $0.0310 |
   | `gemini-4-hydrogen-dryrun` | `single_prompt` | 24 | 36.8% (`14/38`) | `19 / 4 / 1` | 2,660 | $0.0174 |
   | `gemini-4-hydrogen-dryrun` | `plan_and_execute` | 30 | 47.4% (`18/38`) | `24 / 5 / 1` | 3,899 | $0.0235 |
-  | `gemini-4-hydrogen-dryrun` | `generator_critic` | 39 | 57.9% (`22/38`) | `24 / 11 / 4` | 17,873 | $0.0822 |
-  | `gemini-4-hydrogen-dryrun` | `domain_specialists` | 44 | **65.8%** (`25/38`) | `27 / 12 / 5` | 13,059 | $0.0650 |
+  | `gemini-4-hydrogen-dryrun` | `generator_critic` | 39 | 57.9% (`22/38`) | `24 / 11 / 4` | 19,212 | $0.0876 |
+  | `gemini-4-hydrogen-dryrun` | `domain_specialists` | 44 | **65.8%** (`25/38`) | `27 / 12 / 5` | 15,012 | $0.0735 |
 
 - **Outcome:** Outputs evidence-tagged Mermaid attack trees (`.mmd`), token-cost Pareto telemetry (`exp5_results.json`), and `fig5_exp5_bakeoff_pareto.png`, identifying the specialized D-CIPHER planner-executor split as the highest recall-per-token topology for live testing.
 - **Key Takeaway (Structure Beats Single-Pass Prompting — With Specialization Winning the Cost/Quality Tradeoff):**
   - *Multi-agent structure unlocks missed paths:* In the offline dry run, moving from a single prompt to multi-step topologies boosted RAND-38 recall from `28.9% → 57.9%` (`3.8-flash-dryrun`) and `36.8% → 65.8%` (`4-hydrogen-dryrun`) even with zero vector names leaked.
   - *Non-destructive critique keeps speculative value:* Because `evidence_critic_node` labels rather than deletes branches (`documented | plausible | speculative`), plausible/speculative ideas survive for human review instead of being filtered out prematurely.
-  - *Domain-split executors beat brute-force loops:* `domain_specialists` outperformed `generator_critic` on recall (`+7.9%` to `+10.5%`) **and** used ~21%–27% fewer tokens because it splits cyber/AI vs. physical/supply-chain/HUMINT upfront and runs the Critic only once at the end (whereas `generator_critic` runs the Critic twice). Live Gemini runs (`scripts/run_all.py --experiments exp5`) remain pending to confirm this Pareto curve on real inference.
+  - *Domain-split executors beat brute-force loops:* `domain_specialists` outperformed `generator_critic` on recall (`+7.9%` to `+10.5%`) **and** used ~16%–22% fewer tokens because it fans out cyber/AI vs. physical/supply-chain/HUMINT upfront in parallel and runs the Critic only once at the end (whereas `generator_critic` runs the Critic twice). Live Gemini runs (`scripts/run_all.py --experiments exp5`) remain pending to confirm this Pareto curve on real inference.
 
 ---
 

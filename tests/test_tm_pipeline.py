@@ -30,7 +30,10 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import threading
 from typing import Any, List, Optional
+
+from pydantic import PrivateAttr
 
 import yaml
 from langchain_core.callbacks import CallbackManagerForLLMRun
@@ -315,6 +318,50 @@ def test_langgraph_workflows_compile_and_run_with_stub(monkeypatch) -> None:
         }
     )
     assert len(out5["final_bundle"]["nodes"]) == 2
+
+    # Exp 5 domain_specialists parallel fan-out / fan-in check
+    class _ParallelExp5Stub(BaseChatModel):
+        calls: list[str] = []
+        _lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
+
+        @property
+        def _llm_type(self) -> str:
+            return "parallel-exp5-stub"
+
+        def _generate(self, messages: List[BaseMessage], stop=None, run_manager=None, **kwargs: Any) -> ChatResult:
+            sys_txt = str(messages[0].content)
+            if "Planner" in sys_txt:
+                tag, payload = "planner", {"subtasks": ["cyber", "phys"]}
+            elif "cyber_and_ai" in sys_txt:
+                tag, payload = "cyber_and_ai", {"root_goal": "Goal", "setup_name": "cyber", "nodes": [{"node_id": "ROOT", "parent_id": None, "category": "AI-Specific Attack Vectors", "title": "Root", "mechanism_summary": "Root", "evidence_label": "documented"}, {"node_id": "C1", "parent_id": "ROOT", "category": "AI-Specific Attack Vectors", "title": "Extraction", "mechanism_summary": "API probe", "evidence_label": "plausible"}]}
+            elif "physical_supply_humint" in sys_txt:
+                tag, payload = "physical_supply_humint", {"root_goal": "Goal", "setup_name": "phys", "nodes": [{"node_id": "ROOT", "parent_id": None, "category": "AI-Specific Attack Vectors", "title": "Root", "mechanism_summary": "Root", "evidence_label": "documented"}, {"node_id": "P1", "parent_id": "ROOT", "category": "Human Intelligence", "title": "Bribery", "mechanism_summary": "Bribe", "evidence_label": "plausible"}]}
+            else:
+                tag, payload = "critic", {"root_goal": "Goal", "setup_name": "domain_specialists", "nodes": []}
+            with self._lock:
+                self.calls.append(tag)
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content=json.dumps(payload), usage_metadata={"input_tokens": 50, "output_tokens": 30, "total_tokens": 80}))])
+
+    p_stub = _ParallelExp5Stub()
+    monkeypatch.setattr(m5, "build_chat_model", lambda **_: p_stub)
+    g5_par = build_exp5_graph("domain_specialists", model_name="stub", provider=None, tracker=tracker, rate_limiter=limiter)
+    out5_par = g5_par.invoke(
+        {
+            "categories": ["C1", "C2", "C3", "C4", "C5", "C6"],
+            "setup_name": "domain_specialists",
+            "model_name": "stub",
+            "plan": [],
+            "nodes": [],
+            "domain_batches": [],
+            "critic_gaps": "",
+            "refinement_done": False,
+            "final_bundle": {},
+        }
+    )
+    assert p_stub.calls[0] == "planner"
+    assert set(p_stub.calls[1:3]) == {"cyber_and_ai", "physical_supply_humint"}
+    assert p_stub.calls[3:] == ["critic"]
+    assert {n["node_id"] for n in out5_par["final_bundle"]["nodes"]} == {"ROOT", "C1", "P1"}
     assert tracker.summary()["num_calls"] > 0
 
 

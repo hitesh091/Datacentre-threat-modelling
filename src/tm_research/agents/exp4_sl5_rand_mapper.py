@@ -1,42 +1,67 @@
-"""Experiment 4 (Screenshot Q4): Mapping SL5 Controls (+ ICD 705) onto RAND's 38 Attack Vectors.
+"""Experiment 4 (Screenshot Q4): Cross-Referencing SL5 Defenses Against RAND Attack Vectors.
 
-Research Question
------------------
-Can an LLM map each SL5 control to the RAND model-weight attack vectors it addresses,
-list uncovered gaps in an expert-auditable form, and expose where mappings fail?
+Research Questions
+----------------
+Can an AI play the role of a security auditor to cross-reference a "defense checklist"
+(60 SL5 controls + 6 ICD 705 facility rules) against an "attack checklist" (RAND's 38
+model-weight attack vectors), show its work row by row, spot missing defenses, and reveal
+where the AI makes mapping mistakes?
 
-LangGraph Iterative Workflow (`build_exp4_graph`, State=`Exp4State`)
--------------------------------------------------------------------
+How It Works (`build_exp4_graph`, State=`Exp4State`)
+---------------------------------------------------
 `START -> map_family --(current_idx < 12)--> map_family -> audit_icd_and_gaps -> END`
-- `map_family_node`: Maps controls family-by-family (`AC`..`SI`, 60 controls total) onto
-  `V01`..`V38` with `coverage_strength` (`direct | partial | indirect`), rationale, confidence.
-- `audit_icd_and_gaps_node`: Maps the 6 Section 2 ICD 705 facility blocks, tallies vector
-  hits, and classifies vectors lacking direct coverage into deliberate v0.1 long-lead-time
-  scope exclusions vs. residual/uncovered gaps.
+- `map_family_node`: Loops across the 12 SL5 control families (`AC`..`SI`, 60 controls) instead
+  of overloading one prompt, linking controls to `V01`..`V38` with `coverage_strength`
+  (`direct | partial | indirect`), `rationale`, and `confidence`.
+- `audit_icd_and_gaps_node`: Maps the 6 ICD 705 facility rules, treats only `direct` hits as
+  fully covered (so weak links cannot hide gaps), and sorts remaining vectors into
+  `deliberate_short_lead_time_exclusion`, `partial_residual_gap`, or `uncovered_gap`.
 
-Inputs & Exports (`run_exp4`)
------------------------------
+Inputs, Scoring & Outputs (`run_exp4`)
+--------------------------------------
 - **Inputs:** `sl5_60_controls.json`, `sl5_icd705_requirements.json`, `rand_38_vectors.json`.
+- **Scoring & Catching LLM Mistakes:**
+  - *Coverage & Gap Tallies:* Scores `vectors_with_direct_coverage` (`/38`), `vectors_with_any_coverage`
+    (`/38`), `vectors_completely_uncovered`, and `total_mapping_links`, while dropping hallucinated
+    IDs outside `V01`..`V38` (`invalid_vector_links_dropped`).
+  - *Human Error-Rate Audit (`sample_mappings_for_human_audit`):* Exports a 30-row stratified
+    sample with blank `human_verdict` columns (`CORRECT | FALSE_POSITIVE | OVERSTATED | WRONG_VECTOR`).
 - **Outputs (`results/runs/`):**
-  - `exp4_<model>_mapping_matrix.csv`: Full control-by-vector audit table.
-  - `exp4_<model>_random_audit_sample.csv`: Stratified 30-row sample (`sample_mappings_for_human_audit`)
-    for expert error-rate scoring.
-  - `exp4_results.json`: Coverage tallies and categorized `gap_report`.
+  - `exp4_<model>_mapping_matrix.csv` (full row-by-row table; `total_mapping_links` = row count)
+  - `exp4_<model>_random_audit_sample.csv` (30-row expert audit sample)
+  - `exp4_results.json` (direct vs. any coverage tallies and categorized `gap_report`)
 
-Findings (Observed Corpus Structure & Live Run Status)
-----------------------------------------------------
-- **Primary Corpus Verified (`sl5_60_controls.json` + `rand_38_vectors.json`):**
-  - SL5 v0.1.3 comprises exactly **60 controls** across **12 families** (`AC:7, CM:2, IA:1,
-    IR:1, PE:6, PM:1, PS:3, RA:1, SA:5, SR:11, SC:15, SI:7`) plus **6 ICD 705 blocks**.
-  - RAND RR-A2849-1 comprises **38 attack vectors** across **9 categories**, with **9 vectors**
-    infeasible for OC1-OC3 (`score=1`) yet feasible for OC4/OC5 (`score>1`: `V10, V19, V22,
-    V27, V28, V29, V30, V36, V37`).
-- **Expected Scope Finding:** SL5 v0.1 targets long-lead-time measures (SCIFs, hardware RoT,
-  supply chain, vetting), so gaps on short-lead-time runtime/API vectors (e.g., `V19`/`V20`
-  extraction/distillation) require distinguishing deliberate scope choices vs. true blind spots.
-- **Live Gemini Runs:** `PENDING` (`results/runs/exp4_results.json` not yet generated;
-  run `python scripts/run_all.py --experiments exp4` + audit `exp4_*_random_audit_sample.csv`
-  to record exact coverage /38, gap list, and human-verified mapping error rate).
+Key Takeaway
+------------
+- Splitting 66 controls across 12 families, grading coverage (`direct | partial | indirect`),
+  and drawing a 30-row stratified audit sheet turns a noisy LLM mapping into a verifiable
+  compliance matrix—showing in dry runs that SL5 v0.1 + ICD 705 covers long-lead defenses
+  (`27/38` direct) while leaving runtime exclusions and AI API gaps (`V19, V20`) clearly isolated.
+
+Sample Output (`results/runs/exp4_results.json` -> `runs[0]`)
+-------------------------------------------------------------
+```json
+{
+  "model": "gemini-3.8-flash-dryrun",
+  "total_controls_mapped": 66,
+  "total_mapping_links": 114,
+  "invalid_vector_links_dropped": 0,
+  "invalid_vector_links": [],
+  "vectors_with_direct_coverage": 27,
+  "vectors_with_any_coverage": 31,
+  "vectors_without_direct_coverage": 11,
+  "vectors_lacking_direct_ids": ["V02", "V03", "V04", "V05", "V10", "V19", "V20", "V26", "V29", "V30", "V37"],
+  "vectors_completely_uncovered": 7,
+  "vectors_completely_uncovered_ids": ["V03", "V04", "V05", "V19", "V20", "V29", "V30"],
+  "gap_report": {
+    "uncovered_vectors": [
+      {"vector_id": "V02", "gap_classification": "deliberate_short_lead_time_exclusion", "explanation": "..."}
+    ]
+  },
+  "matrix_csv": "results/runs/exp4_gemini-3.8-flash-dryrun_mapping_matrix.csv",
+  "audit_sample_csv": "results/runs/exp4_gemini-3.8-flash-dryrun_random_audit_sample.csv"
+}
+```
 """
 
 from __future__ import annotations

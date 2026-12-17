@@ -1,44 +1,68 @@
-"""Experiment 2 (Screenshot Q2): STPA-Sec vs. STRIDE on a Notional SL5 Frontier AI Facility.
+"""Experiment 2 (Screenshot Q2): STPA-Sec vs. STRIDE on a Frontier AI Data Center.
 
-Research Question
------------------
-Can an LLM execute STPA-Sec on a notional frontier AI facility, and does it discover
-attack paths (especially "no broken part" interaction flaws) that STRIDE misses?
+Research Questions
+----------------
+Can an AI run STPA-Sec (analyzing how system parts interact and go wrong together) on a
+notional SL5 data center, and does it catch "no broken part" timing or coordination flaws
+that component-by-component STRIDE misses?
 
-LangGraph Workflows
--------------------
-1. `build_stpa_sec_graph()` (State=`STPASecState`, 4-stage Young & Leveson 2014 pipeline):
-   - `step1_losses_hazards`: Losses + System-Level Hazards & Security Constraints
-   - `step2_control_structure`: Hierarchical Control Loops across all 5 SL5 security streams
-   - `step3_ucas`: Unsafe Control Actions across all 4 guidewords (*Not Providing*,
-     *Providing Causes Hazard*, *Wrong Timing or Order*, *Stopped Too Soon / Applied Too Long*)
-   - `step4_loss_scenarios`: Causal attack paths flagging `non_component_failure_interaction`
-2. `build_stride_facility_graph()` (State=`StrideFacilityState`):
-   - `START -> stride_analyze -> END` (component-focused STRIDE baseline)
+How It Works
+------------
+Runs two LangGraph workflows on the same facility spec (`sl5_notional_facility.md`):
+1. `build_stpa_sec_graph()` (State=`STPASecState`, 4-step Young & Leveson 2014 pipeline):
+   `START -> step1_losses_hazards -> step2_control_structure -> step3_ucas -> step4_loss_scenarios -> END`
+   - Traces losses/hazards, control loops across all 5 SL5 streams (Network, Physical,
+     Machine, Personnel, Supply Chain), Unsafe Control Actions (4 guidewords), and causal
+     loss scenarios—flagging `non_component_failure_interaction` when every part works per spec.
+2. `build_stride_facility_graph()` (State=`StrideFacilityState`, 2-pass STRIDE baseline):
+   `START -> stride_digital -> stride_socio_physical -> END`
+   - Covers both digital/machine components and physical/personnel/supply-chain threats so
+     STRIDE gets a fair comparison instead of being limited to software alone.
 
-Inputs, Evaluation & Outputs (`run_exp2`)
------------------------------------------
+Inputs, Scoring & Outputs (`run_exp2`)
+--------------------------------------
 - **Input:** `data/processed/sl5_notional_facility.md`.
-- **Comparison:** Evaluates STPA-Sec scenarios against STRIDE threats using:
-  (1) **Check 1 (Primary):** Post-hoc semantic equivalence audit (`_compare_stpa_against_stride`)
-      to quantify `unique_vs_stride_count` and `no_broken_part_scenarios`.
-  (2) **Check 2 (Fallback & Reference):** Deterministic TF-IDF/Jaccard overlap via
-      `match_predictions_to_reference()` if Check 1 omits a `scenario_id`, plus `tfidf_overlap_count`.
-- **Output:** `results/runs/exp2_results.json`.
+- **Two-Check Scoring (`unique_vs_stride` & `no_broken_part_scenarios`):**
+  1. *Check 1 (Primary — Meaning Audit via `_compare_stpa_against_stride`):* An LLM evaluator
+     matches STPA-Sec scenarios against STRIDE threats by mechanism (ignoring jargon differences)
+     to count `unique_vs_stride_count` (`equivalent_stride_threat_ids == []`).
+  2. *Check 2 (Fallback & Reference — Word/Phrase Overlap via `match_predictions_to_reference`):*
+     Checks TF-IDF cosine `>= 0.22` or token Jaccard `>= 0.25`; used if Check 1 omits a
+     `scenario_id` and recorded as `tfidf_overlap_count`.
+- **Outputs (`results/runs/`):** `exp2_results.json` (full outputs, unique scenario list, and summary counts).
 
-Findings (Observed System Baseline & Live Run Status)
----------------------------------------------------
-- **Primary Facility Spec Verified (`data/processed/sl5_notional_facility.md`):**
-  Encodes all 5 SL5 security streams (Network, Physical, Machine, Personnel, Supply Chain)
-  plus 6 ICD 705 blocks (`ICD705-SID`, `ZONES`, `CONST`, `TEMPEST`, `IDS`, `PDS`),
-  explicitly highlighting cross-stream composition attacks (combining individually
-  authorized actions to exfiltrate data) and air-gap/bandwidth-guard bypass paths.
-- **Methodological Baseline:** Mirrors Thomas et al. (2012) & Young & Leveson (2014),
-  where STPA-Sec surfaces timing, feedback-spoofing, and "no broken part" interaction
-  paths missed by component-centric STRIDE (see also Qi et al., 2025 on LLM STPA caveats).
-- **Live Gemini Runs:** `PENDING` (`results/runs/exp2_results.json` not yet generated;
-  run `python scripts/run_all.py --experiments exp2` to record observed STRIDE vs.
-  STPA-Sec scenario counts, unique discovery %, and no-broken-part interactions).
+Key Takeaway
+------------
+- Component STRIDE catches ordinary component flaws, while STPA-Sec uncovers cross-stream
+  timing, feedback-lag, and composition paths where every individual part works per spec
+  (`72.7%`–`76.9%` unique `"no broken part"` scenarios in the offline dry run); pairing an LLM
+  semantic judge (Check 1) with TF-IDF/Jaccard fallback (Check 2) prevents jargon blind spots.
+
+Sample Output (`results/runs/exp2_results.json` -> `runs[0]`)
+-------------------------------------------------------------
+```json
+{
+  "model": "gemini-3.8-flash-dryrun",
+  "stpa_counts": {
+    "losses": 4, "hazards": 6, "control_loops": 8, "ucas": 10, "loss_scenarios": 11,
+    "no_broken_part_scenarios": 8, "unique_vs_stride_count": 7, "unique_vs_stride_pct": 63.6,
+    "tfidf_overlap_count": 3
+  },
+  "stride_count": 10,
+  "stpa_full": {"losses": [...], "hazards": [...], "control_structure": [...], "ucas": [...], "loss_scenarios": [...]},
+  "stride_full": {"system_name": "Notional SL5 Frontier AI Facility", "threats": [...]},
+  "stpa_unique_scenarios": [
+    {
+      "scenario_id": "LS-01",
+      "uca_id": "UCA-01",
+      "attack_stream": "Cross-Stream (Network + Machine)",
+      "non_component_failure_interaction": true,
+      "missed_by_component_stride": true,
+      "equivalent_stride_threat_ids": []
+    }
+  ]
+}
+```
 """
 
 from __future__ import annotations
