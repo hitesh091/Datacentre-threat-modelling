@@ -4,7 +4,7 @@ on:
   push:
     branches: ["main"]
     paths:
-      - "demo/sl5_threatbench_story_deck.html"
+      - "demo/sl5_threatbench_story_deck-v2.html"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -30,7 +30,7 @@ jobs:
       - name: Prepare Pages artifact
         run: |
           mkdir -p _site
-          cp demo/sl5_threatbench_story_deck.html _site/index.html
+          cp demo/sl5_threatbench_story_deck-v2.html _site/index.html
           touch _site/.nojekyll
 
       - name: Setup Pages
