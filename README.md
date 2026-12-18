@@ -1,6 +1,6 @@
 # SL5-ThreatBench: Plain-English Research Guide for AI Data Centre Threat Modelling
 
-> **Repository:** [github.com/hitesh091/Datacentre-threat-modelling](https://github.com/hitesh091/Datacentre-threat-modelling) | **Stack:** LangGraph + LangChain + Gemini | **Pipeline Status:** `EXECUTED (Full Offline Dry Run + All 5 Charts Generated)` | **Data:** 100% Public Sources
+> **Story Deck:** [hitesh091.github.io/Datacentre-threat-modelling](https://hitesh091.github.io/Datacentre-threat-modelling/) | **Stack:** LangGraph + LangChain + Gemini | **Pipeline Status:** `EXECUTED (Full Offline Dry Run + All 5 Charts Generated)` | **Data:** 100% Public Sources
 
 ---
 
