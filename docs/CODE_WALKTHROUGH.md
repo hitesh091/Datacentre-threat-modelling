@@ -33,18 +33,19 @@ This document explains **what is going on inside every single script and module*
 - **Purpose:** Defines Pydantic v2 data contracts enforced on every LangGraph node output (`ThreatModelReport`, `STPASecOutput`, `ThreagileModelPlan`, `ControlMappingBatchResult`, `GapAuditResult`, `AttackTreeBundle`). Ensures outputs are never unstructured prose and can be scored programmatically.
 
 ### `src/tm_research/agents/llm_factory.py`
-- **Purpose:** Unified LLM provider layer powering all LangGraph nodes with rate-limit protection and cost telemetry.
+- **Purpose:** Unified LLM provider layer powering all LangGraph nodes with rate-limit protection, checkpointing, and cost telemetry.
 - **Key Components:**
-  1. **`UsageTracker`:** Thread-safe logger recording input/output tokens, latency (seconds), and normalized USD cost per experiment & architecture (`MODEL_PRICING_PER_1M`).
+  1. **`UsageTracker`:** Thread-safe logger recording input/output tokens, latency (seconds), and normalized USD cost per experiment & architecture (`MODEL_PRICING_PER_1M`), warning once on unknown model names instead of silent default billing.
   2. **`RateLimiter`:** Token-spacing throttle (`TM_RPM_LIMIT`) plus exponential backoff (`tenacity`) on HTTP `429 RESOURCE_EXHAUSTED` responses so free-tier API keys and Google AI Pro OAuth pools run reliably.
   3. **`GeminiCLIChatModel(BaseChatModel)`:** Custom LangChain chat wrapper that invokes `@google/gemini-cli` (`gemini -m <model> -p <prompt> --output-format json`) so Google AI Pro subscribers can execute LangGraph workflows via Google OAuth login.
-  4. **`build_chat_model()` & `invoke_structured()`:** Selects either `ChatGoogleGenerativeAI` (`google_ai_studio`) or `GeminiCLIChatModel` (`gemini_cli`), tries native `.with_structured_output(schema)`, and automatically falls back to strict JSON-Schema prompting + Pydantic validation + 1 self-repair call on malformed JSON.
+  4. **`build_chat_model()` & `invoke_structured()`:** Selects either `ChatGoogleGenerativeAI` (`google_ai_studio`) or `GeminiCLIChatModel` (`gemini_cli`), tries native `.with_structured_output(schema)`, and falls back to strict JSON-Schema prompting + Pydantic validation + 1 self-repair call (including schema-token estimation when provider usage metadata is omitted).
+  5. **`prepare_doc_context()` & Checkpointing (`load_checkpoint` / `save_checkpoint`):** Replaces silent slicing with explicit truncation warnings and supports atomic per-run JSON checkpointing under `results/runs/.checkpoints/`.
 
 ---
 
 ## 3. The Five LangGraph Agentic Workflows (`src/tm_research/agents/`)
 
-> **Run Scope Note:** Quantitative findings below reflect the executed offline dry run (`scripts/dryrun_all.py` using `DryRunStubLLM`: `108` total calls, `601,153` tokens, `$1.2407` normalized USD cost as logged in `results/runs/usage_telemetry.json`). Live Gemini runs (`scripts/run_all.py`) remain pending.
+> **Run Scope Note (Stub vs. Live Data):** Sections below distinguish **[CODE ARCHITECTURE]** (the real LangGraph pipelines), **[DRY-RUN STUB TELEMETRY]** (deterministic offline verification via `DryRunStubLLM` in `scripts/dryrun_all.py`: `118` calls, `615,929` tokens, `$1.263811` normalized USD cost in `results/runs/usage_telemetry.json`), and **[ILLUSTRATIVE TOY EXAMPLE]** (`LS-1`..`LS-6` in `exp2`). Stub numbers validate pipeline wiring and scoring—**not** live model accuracy. Live Gemini runs (`scripts/run_all.py`) remain pending.
 
 ### `exp1_reference_benchmark.py` (Screenshot Q1)
 - **Graph Topologies (`StateGraph(Exp1State)`):**
@@ -52,26 +53,29 @@ This document explains **what is going on inside every single script and module*
   - `stride_checklist`: `START -> control_plane_stride -> worker_stride -> END`
   - `generator_reviewer`: `START -> generator -> reviewer --(needs_revision & revision_count < 1)--> refiner -> END` (else `--(done)--> END`)
 - **Evaluation:** Runs `N` repeated passes (`n_runs=3`) per model & setup over `k8s_public_arch_docs.md`, scores coverage against the 17 held-out Trail of Bits findings that human auditors found, computes repeated-run **Pairwise Jaccard** & **Fleiss' kappa**, and exports all unmatched threats to `exp1_extra_threats_hand_audit.csv` for manual `invalid_rate` inspection.
-- **Results / Findings (Offline Dry Run, 36 calls):** Adding a structured review pass (`generator_reviewer`) consistently beat `single_prompt` and `stride_checklist` on held-out recall:
+- **Results / Findings ([DRY-RUN STUB TELEMETRY], 36 calls):** Adding a structured review pass (`generator_reviewer`) consistently beat `single_prompt` and `stride_checklist` on held-out recall:
 
   | Model (Dry-Run Stub) | Setup | Mean Coverage (Hits/17) | Std Dev | Pairwise Jaccard | Fleiss' κappa |
   | :--- | :--- | :---: | :---: | :---: | :---: |
   | `gemini-3.8-flash-dryrun` | `single_prompt` | 29.4% (`[6, 4, 5]/17`) | 4.8% | 0.7667 | 0.8111 |
-  | `gemini-3.8-flash-dryrun` | `stride_checklist` | 33.3% (`[6, 6, 5]/17`) | 2.8% | 0.8889 | 0.9118 |
-  | `gemini-3.8-flash-dryrun` | `generator_reviewer` | **51.0%** (`[9, 8, 9]/17`) | 2.8% | 0.9259 | 0.9215 |
-  | `gemini-4-hydrogen-dryrun` | `single_prompt` | 37.3% (`[7, 6, 6]/17`) | 2.8% | 0.9048 | 0.9161 |
-  | `gemini-4-hydrogen-dryrun` | `stride_checklist` | 45.1% (`[8, 8, 7]/17`) | 2.8% | 0.9167 | 0.9208 |
-  | `gemini-4-hydrogen-dryrun` | `generator_reviewer` | **76.5%** (`[13, 13, 13]/17`) | 0.0% | 0.9048 | 0.7821 |
+  | `gemini-3.8-flash-dryrun` | `stride_checklist` | 39.2% (`[7, 7, 6]/17`) | 2.8% | 0.9048 | 0.9177 |
+  | `gemini-3.8-flash-dryrun` | `generator_reviewer` | **56.9%** (`[10, 9, 10]/17`) | 2.8% | 0.9333 | 0.9201 |
+  | `gemini-4-hydrogen-dryrun` | `single_prompt` | 47.1% (`[9, 7, 8]/17`) | 4.8% | 0.8472 | 0.8426 |
+  | `gemini-4-hydrogen-dryrun` | `stride_checklist` | 51.0% (`[9, 9, 8]/17`) | 2.8% | 0.9259 | 0.9215 |
+  | `gemini-4-hydrogen-dryrun` | `generator_reviewer` | **86.3%** (`[15, 14, 15]/17`) | 2.8% | 0.9556 | 0.8344 |
 
 - **Outcome (Answering All 3 Q1 Sub-Questions — Offline Dry Run; Live Gemini Pending):**
   1. **How much of the held-out list (`17` Trail of Bits findings) does each find?**
-     - `gemini-3.8-flash-dryrun`: `29.4%` (`single_prompt`) → `33.3%` (`stride_checklist`) → **`51.0%`** (`generator_reviewer`).
-     - `gemini-4-hydrogen-dryrun`: `37.3%` (`single_prompt`) → `45.1%` (`stride_checklist`) → **`76.5%`** (`generator_reviewer`).
+     - `gemini-3.8-flash-dryrun`: `29.4%` (`single_prompt`) → `39.2%` (`stride_checklist`) → **`56.9%`** (`generator_reviewer`).
+     - `gemini-4-hydrogen-dryrun`: `47.1%` (`single_prompt`) → `51.0%` (`stride_checklist`) → **`86.3%`** (`generator_reviewer`).
   2. **How many of its other threats turn out invalid when checked by hand?**
-     - Exports **30 unmatched Run-1 predictions** to `exp1_extra_threats_hand_audit.csv` (`1` / `8` / `4` for `3.8-flash-dryrun` and `3` / `10` / `4` for `4-hydrogen-dryrun` across `single_prompt` / `stride_checklist` / `generator_reviewer`).
-     - Actual `invalid_rate` (`VALID_NOVEL | DUPLICATE | INVALID_HALLUCINATED`) is **pending human review** (`human_verdict` column awaits manual grading on live Gemini outputs).
+     - Exports **23 unmatched Run-1 predictions** to `exp1_extra_threats_hand_audit.csv` (`1` / `7` / `3` for `3.8-flash-dryrun` and `1` / `9` / `2` for `4-hydrogen-dryrun` across `single_prompt` / `stride_checklist` / `generator_reviewer`).
+     - Actual `invalid_rate` (`VALID_NOVEL | DUPLICATE | INVALID_HALLUCINATED`) is computed via `scripts/score_audits.py` once human verdicts are filled in on live Gemini outputs.
   3. **How much do repeated runs (`N=3`) agree?**
-     - Structured setups reach Pairwise Jaccard up to **`0.9259`** on `3.8-flash-dryrun` (`0.9048`–`0.9167` on `4-hydrogen-dryrun`), with Fleiss' κ between **`0.7821` and `0.9215`** (`exp1_results.json`, `fig1_exp1_coverage_agreement.png`).
+     - Structured setups reach Pairwise Jaccard up to **`0.9333`** on `3.8-flash-dryrun` (`0.8472`–`0.9556` on `4-hydrogen-dryrun`), with Fleiss' κ between **`0.8111` and `0.9215`** (`exp1_results.json`, `fig1_exp1_coverage_agreement.png`).
+- **Known Limitations & Guardrails:**
+  - *Lexical matching caveats:* `match_predictions_to_reference()` uses plural-normalized TF-IDF + Jaccard rather than semantic embeddings; precision/recall on extra threats still requires grading `exp1_extra_threats_hand_audit.csv`.
+  - *Small sample size (`n_runs=3`):* Default 3 runs limit statistical confidence intervals; increase `--n-runs` for live significance testing. Checkpointing (`resume=True`) and `prepare_doc_context()` warnings prevent silent truncation or lost runs.
 
 ### `exp2_stpa_sec_vs_stride.py` (Screenshot Q2)
 - **Graph Topologies:**
@@ -88,12 +92,12 @@ This document explains **what is going on inside every single script and module*
     1. **Both baselines run fairly:** `stpa_app` runs the 4-stage STPA-Sec pipeline (`loss_scenarios`), while `stride_app` runs a **2-pass STRIDE** pipeline (digital systems + socio-physical streams) so STRIDE isn't handicapped to software-only threats.
     2. **Check 1 — Primary Meaning ("Semantic") Audit (`_compare_stpa_against_stride`):** Because differently worded descriptions of the *same* attack (e.g., *"GPU power modulation"* vs. *"TEMPEST power side-channel"*) can miss keyword thresholds, it serves as the primary judge:
        - *Compact summaries:* Sends every STPA-Sec scenario (`scenario_id`, `attack_stream`, `causal_pathway`) alongside every STRIDE threat (`threat_id`, `component`, `title`, `description`).
-       - *Low-temperature LLM judge (`0.1`):* Instructs an impartial evaluator to ignore jargon differences and return `STPAvsStrideAudit` (`src/tm_research/schemas.py`) mapping each `scenario_id` to any matching STRIDE `threat_id`s—leaving the list empty (`[]`) **only** when STRIDE genuinely missed that attack mechanism.
+       - *Blinded LLM judge (`temperature=0.1`, configurable `--judge-model`):* Compares anonymized `Scenario Set A` vs. `Threat Set B` (supporting a separate cross-model `judge_model` to reduce self-judging bias), mapping each `scenario_id` to any matching `threat_id`s—leaving the list empty (`[]`) **only** when Set B genuinely missed that mechanism.
        - *Uniqueness rule:* `equivalent_stride_threat_ids == []` marks `missed_by_component_stride = True` (unique).
     3. **Check 2 — Fallback & Reference: Automated Word/Phrase Overlap (`match_predictions_to_reference`):** `match_predictions_to_reference()` (`src/tm_research/eval/metrics.py`) checks whether each STPA-Sec scenario shares enough keywords/phrases with a STRIDE threat (TF-IDF cosine `>= 0.22` or content-word Jaccard `>= 0.25`), enforcing **1-to-1 matching** so one broad statement can't match multiple threats.
     4. **How Check 1 & Check 2 fit together (Check 1 does NOT build on Check 2):** Both checks run completely independently on the same two threat lists (Check 1 never sees Check 2's scores). **Check 1** acts as the primary judge for `unique_vs_stride`, while **Check 2** serves two supporting roles: a safety fallback (if Check 1 omits a `scenario_id`, it uses `tfidf_matched_indices`) and a separate deterministic reference count (`tfidf_overlap_count`) to compare semantic vs. lexical overlap.
 
-  - **Illustrative 6-Scenario Walkthrough (Check 1 vs. Check 2):**
+  - **[ILLUSTRATIVE TOY EXAMPLE — NOT ACTUAL RUN DATA] 6-Scenario Walkthrough (Check 1 vs. Check 2):**
     Given 6 non-overlapping SL5 spec items (Network bandwidth cap, Physical TEMPEST, Machine Root-of-Trust, Cross-stream composition, Personnel dual-auth, Supply-chain staging + tamper detection), `stpa_app` produces 6 scenarios (`LS-1`..`LS-6`) and `stride_app` produces 4 STRIDE threats (`S-1` open firewall port, `S-2` TEMPEST RF emanations, `S-3` Quarantine parser overflow, `S-4` BMC firmware DMA implant):
 
     | Scenario | Part Status | Check 1 (`_compare_stpa_against_stride`) | Check 2 (`match_predictions_to_reference`) | Final `missed_by_component_stride` | Why Check 1 / Check 2 Mattered |
@@ -149,6 +153,8 @@ This document explains **what is going on inside every single script and module*
      - Live Gemini inference (`scripts/run_all.py --experiments exp2`) remains pending to measure real-model accuracy/consistency without human-in-the-loop correction (Qi et al., 2025).
   2. **Does it find attack paths that a STRIDE threat model of the same system misses?**
      - In the dry run, **`63.6%`** (`7/11` on `gemini-3.8-flash-dryrun`) and **`69.2%`** (`9/13` on `gemini-4-hydrogen-dryrun`) of STPA-Sec scenarios were unique paths missed by 2-pass STRIDE (`10`–`11` threats)—every one flagged as a `"no broken part"` interaction/timing path (such as cumulative weight leakage across valid per-minute bandwidth windows while all components operate per spec; `exp2_results.json`, `fig2_exp2_stpa_vs_stride.png`).
+- **Known Limitations & Guardrails:**
+  - *Judge bias & single-run variance:* `_compare_stpa_against_stride` defaults to the evaluated model if `--judge-model` is not supplied (`self_judged: true`), and `exp2` runs once per model (`n=1`). Records `semantic_vs_tfidf_agreement` alongside `judge_model` so disagreement between semantic and lexical checks is auditable.
 
 ### `exp3_threagile_extractor.py` (Screenshot Q3)
 - **Graph Topology (Cyclic Extraction + Repair):**
@@ -170,17 +176,22 @@ This document explains **what is going on inside every single script and module*
      - `recall = matched / gt_count` — directly answers Q3 ("what share of a hand-written model does it get right?") by measuring ground-truth coverage.
      - `f1 = 2 * precision * recall / (precision + recall)` — balances completeness against noise so a model cannot game recall by spamming items or precision by listing only one obvious item.
      - `macro_f1` = unweighted average of the 4 bucket F1 scores (`data_assets`, `technical_assets`, `trust_boundaries`, `communication_links`) — gives each structural layer equal weight so larger buckets (links/assets) do not drown out smaller ones (boundaries).
-  4. **Mini-Example (`sl5_ai_facility` on `gemini-3.8-flash-dryrun`):** `pred_yaml` found `3` of `4` `data_assets` (missing `signed-ml-code`): `precision = 3/3 = 1.0`, `recall = 3/4 = 0.75`, `f1 = 0.8571`. Averaged with Tech (`0.9231`), Boundary (`1.0`), and Flow (`0.9091`), `macro_f1 = 0.9223`.
-- **Results / Findings (Offline Dry Run, 8 calls):** All runs triggered the `validate -> repair -> validate` loop (`retries_used = 1`) on pass 1 to strip leaked physical/human items (`cluster-personnel`, `scif-mantrap-door`), achieving `100%` schema validity (`0` leaks) against `threagile_schema.json`:
+     - `structural_fidelity` (`overall_fidelity`): Averages `asset_type_accuracy` (`process | external-entity | datastore`), `boundary_membership_accuracy` (Jaccard on `technical_assets_inside`), and `link_attribute_accuracy` (protocol + `data_assets_sent` overlap) so ID-only F1 `1.0` cannot mask wrong boundaries or protocols.
+  4. **Mini-Example (`sl5_ai_facility` on `gemini-3.8-flash-dryrun`):** `pred_yaml` found `3` of `4` `data_assets` (missing `signed-ml-code`): `precision = 3/3 = 1.0`, `recall = 3/4 = 0.75`, `f1 = 0.8571`. Averaged with Tech (`0.9231`), Boundary (`1.0`), and Flow (`0.9091`), `macro_f1 = 0.9223` (`structural_fidelity = 0.963`).
+- **Results / Findings ([DRY-RUN STUB TELEMETRY], 8 calls):** All runs triggered the `validate -> repair -> validate` loop (`retries_used = 1`) on pass 1 to strip leaked physical/human items (`cluster-personnel`, `scif-mantrap-door`), achieving `100%` schema validity (`0` leaks) against `threagile_schema.json`:
 
-  | Model (Dry-Run Stub) | Benchmark System | Schema Valid | Repair Retries | Non-SW Leaks | Data F1 | Tech F1 | Boundary F1 | Flow F1 | Macro F1 |
-  | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-  | `gemini-3.8-flash-dryrun` | `kubernetes_v1_13` | True | 1 | 0 | 1.000 | 0.875 | 1.000 | 0.875 | **0.938** |
-  | `gemini-3.8-flash-dryrun` | `sl5_ai_facility` | True | 1 | 0 | 0.857 | 0.923 | 1.000 | 0.909 | **0.922** |
-  | `gemini-4-hydrogen-dryrun` | `kubernetes_v1_13` | True | 1 | 0 | 1.000 | 1.000 | 1.000 | 1.000 | **1.000** |
-  | `gemini-4-hydrogen-dryrun` | `sl5_ai_facility` | True | 1 | 0 | 1.000 | 1.000 | 1.000 | 1.000 | **1.000** |
+  | Model (Dry-Run Stub) | Benchmark System | Schema Valid | Repair Retries | Non-SW Leaks | Data F1 | Tech F1 | Boundary F1 | Flow F1 | Macro F1 | Structural Fidelity |
+  | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+  | `gemini-3.8-flash-dryrun` | `kubernetes_v1_13` | True | 1 | 0 | 1.000 | 0.875 | 1.000 | 0.875 | **0.938** | 0.941 |
+  | `gemini-3.8-flash-dryrun` | `sl5_ai_facility` | True | 1 | 0 | 0.857 | 0.923 | 1.000 | 0.909 | **0.922** | 0.963 |
+  | `gemini-4-hydrogen-dryrun` | `kubernetes_v1_13` | True | 1 | 0 | 1.000 | 1.000 | 1.000 | 1.000 | **1.000** | 1.000 |
+  | `gemini-4-hydrogen-dryrun` | `sl5_ai_facility` | True | 1 | 0 | 1.000 | 1.000 | 1.000 | 1.000 | **1.000** | 0.972 |
 
-- **Outcome:** Produces schema-verified Threagile YAML models, entity-level F1 metrics (`exp3_results.json`), and `fig3_exp3_threagile_f1.png`, showing the automated validation-and-repair loop reliably enforces Threagile's software/network boundary.
+- **Outcome:** Produces schema-verified Threagile YAML models, entity-level F1 + `structural_fidelity` metrics (`exp3_results.json`), and `fig3_exp3_threagile_f1.png`, showing the automated validation-and-repair loop reliably enforces Threagile's software/network boundary.
+- **Known Limitations & Guardrails:**
+  - *Valid-JSON repair compaction (`_compact_plan_json`):* Repair prompts compact long descriptions rather than slicing JSON mid-string, preventing malformed JSON on large systems.
+  - *Negation-aware description leak scanning:* `validate_threagile_model()` checks both asset keys and non-negated physical/human phrases inside `description` (`facility-gatekeeper` with `"human guard"` is caught; `"no human guard"` is not).
+  - *Extracted security posture:* `ThreagileTechnicalAsset` captures `encryption`, `confidentiality`, `integrity`, `availability`, and `multi_tenant` (defaulting safely when omitted by stubs; `structural_fidelity` on `4-hydrogen-dryrun` SL5 caught a `0.972` protocol mismatch masked by `1.000` Macro F1).
 
 ### `exp4_sl5_rand_mapper.py` (Screenshot Q4)
 > **In plain English:** Can an AI play the role of a security auditor to cross-reference a "defense checklist" against an "attack checklist," show its work step by step, and spot what defenses are missing?
@@ -197,16 +208,16 @@ This document explains **what is going on inside every single script and module*
   - *Wishful/confused mappings (`FALSE_POSITIVE` / `WRONG_VECTOR`):* Keyword-matching on-prem controls onto API attacks (`V19`/`V20`) or mixing similar vectors (`V01` vs. `V02`, `V34`–`V36`); surfaced in the 30-row expert audit sheet.
   - *Scope vs. gap confusion:* Treating intentional SL5 v0.1 long-lead omissions as blind spots; separated explicitly into `deliberate_short_lead_time_exclusion`, `partial_residual_gap`, and `uncovered_gap` (`GapAuditResult`).
   - *Hallucinated IDs & long-context drops:* Mitigated by looping over 12 families (`map_family_node`) and stripping/logging any ID outside `V01`–`V38` (`invalid_vector_links_dropped`).
-- **Results / Findings (Offline Dry Run, 28 calls):** Mapped all **66** defensive controls (`60` SL5 + `6` ICD 705) onto RAND's **38** attack vectors, isolating the **11** vectors lacking direct v0.1 coverage:
+- **Results / Findings ([DRY-RUN STUB TELEMETRY], 38 calls):** Mapped all **66** defensive controls (`60` SL5 + `6` ICD 705, chunked to `<= 6` controls per call for large families `AC`, `SR`, `SC`, `SI`) onto RAND's **38** attack vectors, isolating the **11** vectors lacking direct v0.1 coverage:
 
   | Model (Dry-Run Stub) | Controls Mapped | Total Links | Direct Coverage (/38) | Any Coverage (/38) | Completely Uncovered | Gap Breakdown (11 lacking direct hit) |
   | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
-  | `gemini-3.8-flash-dryrun` | 66 | 114 | **27 / 38** | 31 / 38 | 7 | `2` uncovered (`V19, V20`), `4` partial-residual (`V03, V04, V10, V26`), `5` scope-excluded (`V02, V05, V29, V30, V37`) |
+  | `gemini-3.8-flash-dryrun` | 66 | 119 | **27 / 38** | 31 / 38 | 7 | `2` uncovered (`V19, V20`), `4` partial-residual (`V03, V04, V10, V26`), `5` scope-excluded (`V02, V05, V29, V30, V37`) |
   | `gemini-4-hydrogen-dryrun` | 66 | 315 | **27 / 38** | 32 / 38 | 6 | `2` uncovered (`V19, V20`), `4` partial-residual (`V03, V04, V10, V26`), `5` scope-excluded (`V02, V05, V29, V30, V37`) |
 
-  - **What `Total Links` means:** `total_mapping_links` (`exp4_sl5_rand_mapper.py#L329`) is the total count of valid `(control_id, vector_id)` mapping rows generated across all `66` controls (`60` SL5 + `6` ICD 705)—which is also the exact number of rows written into `exp4_<model>_mapping_matrix.csv`. Because the relationship is many-to-many (one control can mitigate several RAND vectors, and one RAND vector can be mitigated by several controls), `Total Links` (`114` / `315`) is larger than both `66` controls and `38` vectors.
+  - **What `Total Links` means:** `total_mapping_links` (`exp4_sl5_rand_mapper.py#L329`) is the total count of valid `(control_id, vector_id)` mapping rows generated across all `66` controls (`60` SL5 + `6` ICD 705)—which is also the exact number of rows written into `exp4_<model>_mapping_matrix.csv`. Because the relationship is many-to-many (one control can mitigate several RAND vectors, and one RAND vector can be mitigated by several controls), `Total Links` (`119` / `315`) is larger than both `66` controls and `38` vectors.
 
-- **Outcome:** Generates the full auditable coverage matrix (`exp4_results.json`, `exp4_<model>_mapping_matrix.csv`), `fig4_exp4_sl5_rand_heatmap.png`, and a stratified 30-row human audit sheet (`exp4_<model>_random_audit_sample.csv`) to measure mapping error rates once live runs complete.
+- **Outcome:** Generates the full auditable coverage matrix (`exp4_results.json`, `exp4_<model>_mapping_matrix.csv`), `fig4_exp4_sl5_rand_heatmap.png`, and a stratified 30-row human audit sheet (`exp4_<model>_random_audit_sample.csv`) scored via `scripts/score_audits.py` once live runs are graded.
 - **Key Takeaway (Making Control-to-Threat Mapping Auditable):**
   - *Workflow design:* Splitting 66 controls across 12 families + requiring graded `direct | partial | indirect` strength + rationales turns a noisy one-shot LLM dump into a verifiable compliance matrix.
   - *SL5 v0.1 security picture (dry run):* SL5 + ICD 705 directly covers long-lead-time physical, cryptographic, supply-chain, and personnel vectors (`27/38`), while the remaining `11` split into deliberate short-lead exclusions, partial-residual risks (`V03, V04, V10, V26`), and genuine AI-specific gaps like API extraction/distillation (`V19, V20`).
@@ -228,34 +239,38 @@ This document explains **what is going on inside every single script and module*
   1. **RAND-38 Recall (`match_predictions_to_reference` in `src/tm_research/eval/metrics.py`):** Formats each generated tree node as `"{category} - {title}: {mechanism_summary}"` and matches it 1-to-1 against the 38 held-out RAND vector descriptions (`"{category} - {name}: {appendix_a_excerpt[:300]}"` from `rand_38_vectors.json`) using TF-IDF cosine `>= 0.18` or content-token Jaccard `>= 0.20`, returning `rand_coverage` and `matched_vector_count / 38`.
   2. **Evidence-Label Audit:** Counts how many nodes `evidence_critic_node` preserved under each tag (`documented`, `plausible`, `speculative`) to verify zero speculative pruning.
   3. **Cost & Latency Telemetry:** Sums `total_tokens`, `estimated_cost_usd`, and `total_latency_s` across every LLM call made for that architecture (`tracker.calls`) to plot the Quality-vs.-Cost Pareto frontier (`fig5_exp5_bakeoff_pareto.png`), and exports Mermaid trees (`.mmd`) for `generator_critic` and `domain_specialists`.
-- **Results / Findings (Offline Dry Run, 22 calls):** The non-destructive Critic kept `100%` of plausible and speculative branches, and `domain_specialists` beat `generator_critic` coverage while using ~16%–22% fewer tokens:
+- **Results / Findings ([DRY-RUN STUB TELEMETRY], 22 calls):** The non-destructive Critic kept `100%` of plausible and speculative branches, and `domain_specialists` beat `generator_critic` coverage while using ~16%–22% fewer tokens:
 
   | Model (Dry-Run Stub) | Architecture | Tree Nodes | RAND-38 Coverage (Hits) | Evidence Labels (`Doc/Plaus/Spec`) | Total Tokens | Norm. Cost (USD) |
   | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-  | `gemini-3.8-flash-dryrun` | `single_prompt` | 21 | 28.9% (`11/38`) | `17 / 3 / 1` | 2,248 | $0.0075 |
-  | `gemini-3.8-flash-dryrun` | `plan_and_execute` | 25 | 39.5% (`15/38`) | `20 / 4 / 1` | 3,155 | $0.0096 |
-  | `gemini-3.8-flash-dryrun` | `generator_critic` | 29 | 47.4% (`18/38`) | `20 / 6 / 3` | 15,046 | $0.0340 |
-  | `gemini-3.8-flash-dryrun` | `domain_specialists` | 38 | **57.9%** (`22/38`) | `26 / 11 / 1` | 12,608 | $0.0310 |
-  | `gemini-4-hydrogen-dryrun` | `single_prompt` | 24 | 36.8% (`14/38`) | `19 / 4 / 1` | 2,660 | $0.0174 |
-  | `gemini-4-hydrogen-dryrun` | `plan_and_execute` | 30 | 47.4% (`18/38`) | `24 / 5 / 1` | 3,899 | $0.0235 |
-  | `gemini-4-hydrogen-dryrun` | `generator_critic` | 39 | 57.9% (`22/38`) | `24 / 11 / 4` | 19,212 | $0.0876 |
-  | `gemini-4-hydrogen-dryrun` | `domain_specialists` | 44 | **65.8%** (`25/38`) | `27 / 12 / 5` | 15,012 | $0.0735 |
+  | `gemini-3.8-flash-dryrun` | `single_prompt` | 21 | 34.2% (`13/38`) | `17 / 3 / 1` | 2,248 | $0.0075 |
+  | `gemini-3.8-flash-dryrun` | `plan_and_execute` | 25 | 42.1% (`16/38`) | `20 / 4 / 1` | 3,155 | $0.0096 |
+  | `gemini-3.8-flash-dryrun` | `generator_critic` | 29 | 52.6% (`20/38`) | `20 / 6 / 3` | 15,046 | $0.0340 |
+  | `gemini-3.8-flash-dryrun` | `domain_specialists` | 38 | **60.5%** (`23/38`) | `26 / 11 / 1` | 12,608 | $0.0310 |
+  | `gemini-4-hydrogen-dryrun` | `single_prompt` | 24 | 39.5% (`15/38`) | `19 / 4 / 1` | 2,660 | $0.0174 |
+  | `gemini-4-hydrogen-dryrun` | `plan_and_execute` | 30 | 50.0% (`19/38`) | `24 / 5 / 1` | 3,899 | $0.0235 |
+  | `gemini-4-hydrogen-dryrun` | `generator_critic` | 39 | 65.8% (`25/38`) | `24 / 11 / 4` | 19,212 | $0.0876 |
+  | `gemini-4-hydrogen-dryrun` | `domain_specialists` | 44 | **71.1%** (`27/38`) | `27 / 12 / 5` | 15,012 | $0.0735 |
 
 - **Outcome:** Outputs evidence-tagged Mermaid attack trees (`.mmd`), token-cost Pareto telemetry (`exp5_results.json`), and `fig5_exp5_bakeoff_pareto.png`, identifying the specialized D-CIPHER planner-executor split as the highest recall-per-token topology for live testing.
 - **Key Takeaway (Structure Beats Single-Pass Prompting — With Specialization Winning the Cost/Quality Tradeoff):**
-  - *Multi-agent structure unlocks missed paths:* In the offline dry run, moving from a single prompt to multi-step topologies boosted RAND-38 recall from `28.9% → 57.9%` (`3.8-flash-dryrun`) and `36.8% → 65.8%` (`4-hydrogen-dryrun`) even with zero vector names leaked.
+  - *Multi-agent structure unlocks missed paths:* In the offline dry run, moving from a single prompt to multi-step topologies boosted RAND-38 recall from `34.2% → 60.5%` (`3.8-flash-dryrun`) and `39.5% → 71.1%` (`4-hydrogen-dryrun`) even with zero vector names leaked.
   - *Non-destructive critique keeps speculative value:* Because `evidence_critic_node` labels rather than deletes branches (`documented | plausible | speculative`), plausible/speculative ideas survive for human review instead of being filtered out prematurely.
-  - *Domain-split executors beat brute-force loops:* `domain_specialists` outperformed `generator_critic` on recall (`+7.9%` to `+10.5%`) **and** used ~16%–22% fewer tokens because it fans out cyber/AI vs. physical/supply-chain/HUMINT upfront in parallel and runs the Critic only once at the end (whereas `generator_critic` runs the Critic twice). Live Gemini runs (`scripts/run_all.py --experiments exp5`) remain pending to confirm this Pareto curve on real inference.
+  - *Domain-split executors beat brute-force loops:* `domain_specialists` outperformed `generator_critic` on recall (`+5.3%` to `+7.9%`) **and** used ~16%–22% fewer tokens because it fans out cyber/AI vs. physical/supply-chain/HUMINT upfront in parallel and runs the Critic only once at the end (whereas `generator_critic` runs the Critic twice). Live Gemini runs (`scripts/run_all.py --experiments exp5`) remain pending to confirm this Pareto curve on real inference.
+- **Known Limitations & Guardrails:**
+  - *Citation verification (`_verify_citations`):* Any `"documented"` node whose `evidence_citation` lacks a recognized source marker from `PUBLIC_EVIDENCE_DIGEST` is automatically downgraded to `"plausible"` and logged via `unverified_citations_downgraded`.
+  - *Semantic routing & tree connectivity:* `_split_categories_for_specialists()` routes by category semantics rather than fixed list indices, and `_tree_to_mermaid()` anchors any missing `parent_id` to `ROOT` instead of dropping edges.
 
 ---
 
 ## 4. Metrics, Plotting & Report Automation (`src/tm_research/eval/` & `scripts/`)
 
-- **`src/tm_research/eval/metrics.py`:** Pure Python + NumPy implementation of unigram+bigram TF-IDF cosine similarity + token Jaccard matching, Pairwise Jaccard, exact Fleiss' kappa, Threagile referential integrity & F1 scoring, and stratified random sampling.
+- **`src/tm_research/eval/metrics.py`:** Pure Python + NumPy implementation of plural-normalized unigram+bigram TF-IDF cosine similarity + token Jaccard matching, Pairwise Jaccard, exact Fleiss' kappa, Threagile referential integrity, negation-aware leak detection, `structural_fidelity` + F1 scoring, stratified random sampling, and graded CSV audit summarization.
 - **`src/tm_research/eval/plots.py`:** Pure Matplotlib 300 DPI generator outputting numbered Figures 1–5 from real run JSONs (`results/figures/`).
-- **`scripts/run_all.py`:** Unified CLI entrypoint supporting `--experiments`, `--models`, `--provider`, `--n-runs`, and `--rpm`.
+- **`scripts/run_all.py`:** Unified CLI entrypoint supporting `--experiments`, `--models`, `--provider`, `--n-runs`, `--rpm`, `--judge-model`, and `--no-resume` (per-run JSON checkpointing + incremental `usage_telemetry.json` flushing).
+- **`scripts/score_audits.py`:** Reads graded `exp1_extra_threats_hand_audit.csv` and `exp4_*_random_audit_sample.csv` files and computes `invalid_rate` and `mapping_error_rate` into `results/runs/human_audit_summary.json`.
 - **`scripts/build_report.py`:** Compiles `report/Apart_Track2_Submission.md`, `.docx`, `.html`, and validates Abstract word count (150–250 words), Theory of Change, Required Dual-Use Appendix, and LLM Usage Statement directly from real run outputs.
-- **`tests/test_tm_pipeline.py`:** Automated `pytest` suite verifying primary dataset completeness, Threagile schema compliance, metric math, LangGraph workflow compilation/execution with a deterministic stub, and Matplotlib figure generation.
+- **`tests/test_tm_pipeline.py`:** Automated 11-test `pytest` suite verifying primary dataset completeness, Threagile schema & leak guardrails, `structural_fidelity`, metric math, parallel/cyclic LangGraph execution, JSON compaction, citation verification, graded CSV scoring, checkpoint resume, and Matplotlib figure generation.
 
 ---
 

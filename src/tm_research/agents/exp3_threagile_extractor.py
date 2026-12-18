@@ -61,12 +61,21 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import time
 from typing import Any, Literal, TypedDict
 
 import yaml
 from tm_research.agents.graph_compat import END, START, StateGraph
 
-from tm_research.agents.llm_factory import RateLimiter, UsageTracker, build_chat_model, invoke_structured
+from tm_research.agents.llm_factory import (
+    RateLimiter,
+    UsageTracker,
+    build_chat_model,
+    invoke_structured,
+    load_checkpoint,
+    prepare_doc_context,
+    save_checkpoint,
+)
 from tm_research.eval.metrics import normalize_id, score_threagile_against_ground_truth, validate_threagile_model
 from tm_research.schemas import ThreagileModelPlan
 
@@ -127,12 +136,12 @@ def _plan_to_threagile_dict(plan: ThreagileModelPlan) -> dict[str, Any]:
             "size": ta.size,
             "internet": ta.internet,
             "machine": ta.machine,
-            "encryption": "none",
+            "encryption": ta.encryption,
             "owner": None,
-            "confidentiality": "confidential",
-            "integrity": "critical",
-            "availability": "critical",
-            "multi_tenant": False,
+            "confidentiality": ta.confidentiality,
+            "integrity": ta.integrity,
+            "availability": ta.availability,
+            "multi_tenant": ta.multi_tenant,
             "redundant": False,
             "custom_developed_parts": False,
             "data_assets_processed": [normalize_id(x) for x in ta.data_assets_processed],
@@ -165,6 +174,22 @@ def _plan_to_threagile_dict(plan: ThreagileModelPlan) -> dict[str, Any]:
     }
 
 
+def _compact_plan_json(plan_dict: dict[str, Any], max_chars: int = 45000) -> str:
+    """Serialize `plan_dict` as valid JSON within `max_chars` without mid-JSON string slicing."""
+    text = json.dumps(plan_dict, indent=2)
+    if len(text) <= max_chars:
+        return text
+    slim = json.loads(json.dumps(plan_dict))
+    for section in ("data_assets", "technical_assets", "trust_boundaries"):
+        for item in slim.get(section, []):
+            if isinstance(item, dict) and "description" in item:
+                item["description"] = str(item["description"])[:120]
+    text = json.dumps(slim, indent=2)
+    if len(text) <= max_chars:
+        return text
+    return json.dumps(slim, separators=(",", ":"))
+
+
 def build_exp3_graph(
     *,
     model_name: str,
@@ -187,7 +212,8 @@ def build_exp3_graph(
             "binary-encrypted, inter-process-communication, local-file-access, ssh-tunnel; `trust_boundary.type` from network-on-prem, "
             "network-cloud-provider, network-policy-namespace-isolation, execution-environment, network-virtual-lan)."
         )
-        usr_p = f"System: {state['system_name']}\n\nDocumentation:\n{state['docs'][:60000]}"
+        docs_ctx = prepare_doc_context(state["docs"], 60000, label=f"exp3.{state['system_name']}.docs")
+        usr_p = f"System: {state['system_name']}\n\nDocumentation:\n{docs_ctx}"
         plan = invoke_structured(
             llm,
             ThreagileModelPlan,
@@ -216,7 +242,7 @@ def build_exp3_graph(
         usr_p = (
             f"Validation Errors: {json.dumps(val['errors'])}\n"
             f"Validation Warnings: {json.dumps(val['warnings'])}\n\n"
-            f"Current Plan:\n{json.dumps(state['plan'], indent=2)[:40000]}"
+            f"Current Plan:\n{_compact_plan_json(state['plan'], max_chars=45000)}"
         )
         fixed = invoke_structured(
             llm,
@@ -262,11 +288,13 @@ def run_exp3(
     provider: str | None = None,
     tracker: UsageTracker | None = None,
     rate_limiter: RateLimiter | None = None,
+    resume: bool = False,
 ) -> dict[str, Any]:
     """Run Experiment 3 on both Kubernetes and SL5 reference documents."""
     tracker = tracker or UsageTracker()
     rate_limiter = rate_limiter or RateLimiter()
     output_dir.mkdir(parents=True, exist_ok=True)
+    ckpt_dir = output_dir / ".checkpoints"
     schema_path = raw_dir / "threagile_schema.json"
 
     benchmarks = [
@@ -280,9 +308,16 @@ def run_exp3(
             model_name=model_name, provider=provider, tracker=tracker, rate_limiter=rate_limiter
         )
         for sys_id, doc_path, gt_path in benchmarks:
+            ckpt_file = ckpt_dir / f"exp3_{model_name}_{sys_id}.json"
+            cached = load_checkpoint(ckpt_file) if resume else None
+            if cached and "record" in cached:
+                records.append(cached["record"])
+                continue
+
             docs = doc_path.read_text(encoding="utf-8")
             gt_yaml = yaml.safe_load(gt_path.read_text(encoding="utf-8"))
 
+            t0 = time.perf_counter()
             out = app.invoke(
                 {
                     "system_name": sys_id,
@@ -295,23 +330,26 @@ def run_exp3(
                     "retries": 0,
                 }
             )
+            wall_s = round(time.perf_counter() - t0, 3)
             pred_yaml = out["yaml_dict"]
             yaml_file = output_dir / f"exp3_{model_name}_{sys_id}.yaml"
             yaml_file.write_text(yaml.safe_dump(pred_yaml, sort_keys=False), encoding="utf-8")
 
             scores = score_threagile_against_ground_truth(pred_yaml, gt_yaml)
-            records.append(
-                {
-                    "model": model_name,
-                    "system": sys_id,
-                    "schema_valid": out["validation"]["valid"],
-                    "retries_used": out["retries"],
-                    "non_software_leaks": out["validation"]["non_software_leaks"],
-                    "excluded_entities": out["plan"].get("excluded_physical_or_human_entities", []),
-                    "scores": scores,
-                    "yaml_path": str(yaml_file),
-                }
-            )
+            rec = {
+                "model": model_name,
+                "system": sys_id,
+                "schema_valid": out["validation"]["valid"],
+                "retries_used": out["retries"],
+                "wall_latency_s": wall_s,
+                "non_software_leaks": out["validation"]["non_software_leaks"],
+                "excluded_entities": out["plan"].get("excluded_physical_or_human_entities", []),
+                "scores": scores,
+                "yaml_path": str(yaml_file),
+            }
+            if resume:
+                save_checkpoint(ckpt_file, {"record": rec})
+            records.append(rec)
 
     out_path = output_dir / "exp3_results.json"
     out_path.write_text(json.dumps({"experiment": "exp3_threagile_extractor", "runs": records}, indent=2), encoding="utf-8")

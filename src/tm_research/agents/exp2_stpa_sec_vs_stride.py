@@ -69,12 +69,21 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import time
 from typing import Any, TypedDict
 
 from tm_research.agents.graph_compat import END, START, StateGraph
 from pydantic import BaseModel, Field
 
-from tm_research.agents.llm_factory import RateLimiter, UsageTracker, build_chat_model, invoke_structured
+from tm_research.agents.llm_factory import (
+    RateLimiter,
+    UsageTracker,
+    build_chat_model,
+    invoke_structured,
+    load_checkpoint,
+    prepare_doc_context,
+    save_checkpoint,
+)
 from tm_research.eval.metrics import match_predictions_to_reference
 from tm_research.schemas import (
     ControlLoopLink,
@@ -132,7 +141,7 @@ def build_stpa_sec_graph(
             "Define unacceptable Losses (model weight theft, weight tampering, key compromise, availability sabotage) "
             "and System-Level Hazards + Security Constraints."
         )
-        usr_p = f"Facility Specification:\n{state['facility_doc'][:60000]}\n\nDefine 4-6 Losses and 6-8 Hazards with Security Constraints."
+        usr_p = f"Facility Specification:\n{prepare_doc_context(state['facility_doc'], 60000, label='exp2.facility_doc')}\n\nDefine 4-6 Losses and 6-8 Hazards with Security Constraints."
         out = invoke_structured(
             llm,
             _Step1Out,
@@ -157,7 +166,7 @@ def build_stpa_sec_graph(
         )
         usr_p = (
             f"Losses & Hazards:\n{json.dumps({'losses': state['losses'], 'hazards': state['hazards']}, indent=2)}\n\n"
-            f"Facility Specification:\n{state['facility_doc'][:60000]}\n\n"
+            f"Facility Specification:\n{prepare_doc_context(state['facility_doc'], 60000, label='exp2.facility_doc')}\n\n"
             "Produce 8-12 control loop links spanning all 5 streams plus cross-stream interactions (e.g., two-person rule, bandwidth guard, accelerator attestation, media transfer)."
         )
         out = invoke_structured(
@@ -206,7 +215,7 @@ def build_stpa_sec_graph(
         )
         usr_p = (
             f"UCAs:\n{json.dumps(state['ucas'], indent=2)}\n\n"
-            f"Facility Context:\n{state['facility_doc'][:60000]}\n\n"
+            f"Facility Context:\n{prepare_doc_context(state['facility_doc'], 60000, label='exp2.facility_doc')}\n\n"
             "Derive 12-16 detailed causal attack scenarios with explicit `non_component_failure_interaction`, "
             "`non_component_failure_justification`, and `defensive_requirement`."
         )
@@ -258,7 +267,7 @@ def build_stride_facility_graph(
             "R&D Compute, Cryptographic, and Machine/Accelerator components. "
             "Enumerate Spoofing, Tampering, Repudiation, Information Disclosure, Denial of Service, and Elevation of Privilege threats."
         )
-        usr_p = f"System Specification:\n{state['facility_doc'][:60000]}\n\nGenerate 8-10 digital/machine STRIDE threats."
+        usr_p = f"System Specification:\n{prepare_doc_context(state['facility_doc'], 60000, label='exp2.facility_doc')}\n\nGenerate 8-10 digital/machine STRIDE threats."
         out = invoke_structured(
             llm,
             ThreatModelReport,
@@ -281,7 +290,7 @@ def build_stride_facility_graph(
         )
         usr_p = (
             f"Already identified Pass 1 titles: {json.dumps(existing_titles)}\n\n"
-            f"System Specification:\n{state['facility_doc'][:60000]}\n\n"
+            f"System Specification:\n{prepare_doc_context(state['facility_doc'], 60000, label='exp2.facility_doc')}\n\n"
             "Generate 6-8 physical, personnel, supply-chain, or boundary STRIDE threats."
         )
         out = invoke_structured(
@@ -319,17 +328,19 @@ def _compare_stpa_against_stride(
     stpa_scenarios: list[dict[str, Any]],
     stride_threats: list[dict[str, Any]],
     model_name: str,
+    judge_model: str | None = None,
     provider: str | None,
     tracker: UsageTracker,
     rate_limiter: RateLimiter,
 ) -> dict[str, list[str]]:
     """Map each STPA-Sec scenario to semantically equivalent STRIDE threat IDs post-hoc."""
-    llm = build_chat_model(model_name=model_name, provider=provider, temperature=0.1)
+    effective_judge = judge_model or model_name
+    llm = build_chat_model(model_name=effective_judge, provider=provider, temperature=0.1)
     sys_p = (
-        "You are an impartial security evaluator comparing STPA-Sec loss scenarios against a generated STRIDE threat list. "
-        "Ignore differences in terminology (e.g., UCA/process-model phrasing vs STRIDE categories). For each STPA-Sec scenario, "
-        "list any STRIDE threat_ids that describe the SAME underlying attack path or failure mechanism; leave the list empty ONLY "
-        "when the STPA-Sec path is genuinely missing from the STRIDE list."
+        "You are an impartial security evaluator comparing Scenario Set A against Threat Set B. "
+        "Ignore differences in terminology or framework phrasing. For each item in Set A, "
+        "list any Set B threat_ids that describe the SAME underlying attack path or failure mechanism; "
+        "leave the list empty ONLY when that attack path is genuinely missing from Set B."
     )
     stpa_digest = [
         {"scenario_id": s["scenario_id"], "attack_stream": s["attack_stream"], "causal_pathway": s["causal_pathway"]}
@@ -340,9 +351,9 @@ def _compare_stpa_against_stride(
         for t in stride_threats
     ]
     usr_p = (
-        f"STPA-Sec Scenarios:\n{json.dumps(stpa_digest, indent=2)}\n\n"
-        f"STRIDE Baseline Threats:\n{json.dumps(stride_digest, indent=2)}\n\n"
-        "Return STPAvsStrideAudit covering every scenario_id."
+        f"Scenario Set A:\n{json.dumps(stpa_digest, indent=2)}\n\n"
+        f"Threat Set B:\n{json.dumps(stride_digest, indent=2)}\n\n"
+        "Return STPAvsStrideAudit covering every scenario_id in Set A."
     )
     res = invoke_structured(
         llm,
@@ -353,7 +364,7 @@ def _compare_stpa_against_stride(
         rate_limiter=rate_limiter,
         experiment="exp2",
         setup="stpa_vs_stride_eval",
-        model_name=model_name,
+        model_name=effective_judge,
     )
     return {c.scenario_id: list(c.equivalent_stride_threat_ids) for c in res.comparisons}
 
@@ -363,19 +374,29 @@ def run_exp2(
     data_dir: Path,
     output_dir: Path,
     models: list[str],
+    judge_model: str | None = None,
     provider: str | None = None,
     tracker: UsageTracker | None = None,
     rate_limiter: RateLimiter | None = None,
+    resume: bool = False,
 ) -> dict[str, Any]:
     """Compare STPA-Sec against STRIDE on the notional SL5 Frontier AI Data Centre."""
     tracker = tracker or UsageTracker()
     rate_limiter = rate_limiter or RateLimiter()
     output_dir.mkdir(parents=True, exist_ok=True)
+    ckpt_dir = output_dir / ".checkpoints"
 
     facility_doc = (data_dir / "sl5_notional_facility.md").read_text(encoding="utf-8")
     all_runs: list[dict[str, Any]] = []
 
     for model_name in models:
+        ckpt_file = ckpt_dir / f"exp2_{model_name}.json"
+        cached = load_checkpoint(ckpt_file) if resume else None
+        if cached and "run_record" in cached:
+            all_runs.append(cached["run_record"])
+            continue
+
+        t0 = time.perf_counter()
         stpa_app = build_stpa_sec_graph(
             model_name=model_name, provider=provider, tracker=tracker, rate_limiter=rate_limiter
         )
@@ -399,11 +420,13 @@ def run_exp2(
         stpa_scenarios = stpa_res["loss_scenarios"]
         stride_threats = stride_res["stride_report"].get("threats", [])
 
-        # Check 1 (Primary): Post-hoc semantic equivalence audit
+        # Check 1 (Primary): Post-hoc blinded semantic equivalence audit
+        effective_judge = judge_model or model_name
         semantic_map = _compare_stpa_against_stride(
             stpa_scenarios=stpa_scenarios,
             stride_threats=stride_threats,
             model_name=model_name,
+            judge_model=effective_judge,
             provider=provider,
             tracker=tracker,
             rate_limiter=rate_limiter,
@@ -422,6 +445,7 @@ def run_exp2(
         )
         tfidf_matched_indices = {d["pred_index"] for d in overlap["match_details"]}
         stpa_unique: list[dict[str, Any]] = []
+        agree_count = 0
         for idx, scen in enumerate(stpa_scenarios):
             sid = scen["scenario_id"]
             if sid in semantic_map:
@@ -430,32 +454,41 @@ def run_exp2(
             else:
                 is_unique = idx not in tfidf_matched_indices
                 scen["equivalent_stride_threat_ids"] = []
+            tfidf_unique = idx not in tfidf_matched_indices
+            if is_unique == tfidf_unique:
+                agree_count += 1
             scen["missed_by_component_stride"] = is_unique
             if is_unique:
                 stpa_unique.append(scen)
 
         no_broken_part_count = sum(1 for s in stpa_scenarios if s.get("non_component_failure_interaction"))
+        wall_s = round(time.perf_counter() - t0, 3)
 
-        all_runs.append(
-            {
-                "model": model_name,
-                "stpa_counts": {
-                    "losses": len(stpa_res["losses"]),
-                    "hazards": len(stpa_res["hazards"]),
-                    "control_loops": len(stpa_res["control_structure"]),
-                    "ucas": len(stpa_res["ucas"]),
-                    "loss_scenarios": len(stpa_scenarios),
-                    "no_broken_part_scenarios": no_broken_part_count,
-                    "unique_vs_stride_count": len(stpa_unique),
-                    "unique_vs_stride_pct": round(len(stpa_unique) / max(1, len(stpa_scenarios)) * 100, 1),
-                    "tfidf_overlap_count": len(tfidf_matched_indices),
-                },
-                "stride_count": len(stride_threats),
-                "stpa_full": stpa_res,
-                "stride_full": stride_res["stride_report"],
-                "stpa_unique_scenarios": stpa_unique,
-            }
-        )
+        run_record = {
+            "model": model_name,
+            "judge_model": effective_judge,
+            "self_judged": effective_judge == model_name,
+            "wall_latency_s": wall_s,
+            "stpa_counts": {
+                "losses": len(stpa_res["losses"]),
+                "hazards": len(stpa_res["hazards"]),
+                "control_loops": len(stpa_res["control_structure"]),
+                "ucas": len(stpa_res["ucas"]),
+                "loss_scenarios": len(stpa_scenarios),
+                "no_broken_part_scenarios": no_broken_part_count,
+                "unique_vs_stride_count": len(stpa_unique),
+                "unique_vs_stride_pct": round(len(stpa_unique) / max(1, len(stpa_scenarios)) * 100, 1),
+                "tfidf_overlap_count": len(tfidf_matched_indices),
+                "semantic_vs_tfidf_agreement": round(agree_count / max(1, len(stpa_scenarios)), 4),
+            },
+            "stride_count": len(stride_threats),
+            "stpa_full": stpa_res,
+            "stride_full": stride_res["stride_report"],
+            "stpa_unique_scenarios": stpa_unique,
+        }
+        if resume:
+            save_checkpoint(ckpt_file, {"run_record": run_record})
+        all_runs.append(run_record)
 
     out_path = output_dir / "exp2_results.json"
     out_path.write_text(json.dumps({"experiment": "exp2_stpa_sec_vs_stride", "runs": all_runs}, indent=2), encoding="utf-8")

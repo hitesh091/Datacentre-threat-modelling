@@ -199,6 +199,17 @@ class ThreagileTechnicalAsset(BaseModel):
     size: Literal["system", "service", "application", "component"] = "service"
     machine: Literal["physical", "virtual", "container", "serverless"] = "virtual"
     internet: bool = False
+    encryption: Literal[
+        "none",
+        "transparent",
+        "data-with-symmetric-shared-key",
+        "data-with-asymmetric-shared-key",
+        "data-with-enduser-individual-key",
+    ] = "none"
+    confidentiality: Literal["public", "internal", "restricted", "confidential", "strictly-confidential"] = "confidential"
+    integrity: Literal["archive", "operational", "important", "critical", "mission-critical"] = "critical"
+    availability: Literal["archive", "operational", "important", "critical", "mission-critical"] = "critical"
+    multi_tenant: bool = False
     trust_boundary: str = ""
     data_assets_processed: list[str] = Field(default_factory=list)
     data_assets_stored: list[str] = Field(default_factory=list)

@@ -77,7 +77,15 @@ from typing import Annotated, Any, Literal, TypedDict
 from tm_research.agents.graph_compat import END, START, StateGraph
 from pydantic import BaseModel, Field
 
-from tm_research.agents.llm_factory import RateLimiter, UsageTracker, build_chat_model, invoke_structured
+from tm_research.agents.llm_factory import (
+    RateLimiter,
+    UsageTracker,
+    build_chat_model,
+    invoke_structured,
+    load_checkpoint,
+    prepare_doc_context,
+    save_checkpoint,
+)
 from tm_research.eval.metrics import match_predictions_to_reference
 from tm_research.schemas import AttackTreeBundle, AttackTreeNode
 
@@ -125,10 +133,63 @@ class TreeBakeoffState(TypedDict):
     final_bundle: dict[str, Any]
 
 
+_ALLOWED_CITATION_TOKENS = (
+    "RAND",
+    "SL5",
+    "NIST",
+    "ICD",
+    "CISA",
+    "FBI",
+    "GTIG",
+    "ANTHROPIC",
+    "AA25",
+    "AA26",
+    "RRA2849",
+    "2605.08449",
+    "THIERGART",
+    "NEVO",
+)
+
+
+def _verify_citations(nodes: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
+    """Downgrade `documented` nodes lacking a recognized public source citation to `plausible`."""
+    downgraded = 0
+    verified: list[dict[str, Any]] = []
+    for n in nodes:
+        item = dict(n)
+        if item.get("evidence_label") == "documented":
+            cit = str(item.get("evidence_citation", "")).upper()
+            if not cit.strip() or not any(tok in cit for tok in _ALLOWED_CITATION_TOKENS):
+                item["evidence_label"] = "plausible"
+                note = str(item.get("critic_note", "")).strip()
+                tag = "[unverified citation -> downgraded from documented]"
+                item["critic_note"] = f"{note} {tag}".strip()
+                downgraded += 1
+        verified.append(item)
+    return verified, downgraded
+
+
+def _split_categories_for_specialists(categories: list[str]) -> tuple[list[str], list[str]]:
+    """Route Cyber/AI categories vs. Physical/Supply/HUMINT semantically rather than by fixed index."""
+    phys_markers = ("physical", "nontrivial", "supply", "human", "humint")
+    cyber_ai: list[str] = []
+    phys_supply: list[str] = []
+    for cat in categories:
+        low = cat.lower()
+        if any(m in low for m in phys_markers):
+            phys_supply.append(cat)
+        else:
+            cyber_ai.append(cat)
+    if not cyber_ai or not phys_supply:
+        mid = max(1, len(categories) // 2)
+        return categories[:mid], categories[mid:]
+    return cyber_ai, phys_supply
+
+
 def _tree_to_mermaid(bundle: dict[str, Any]) -> str:
     lines = ["flowchart TD"]
     nodes = bundle.get("nodes", [])
-    seen_ids = set()
+    seen_ids: set[str] = set()
     for n in nodes:
         nid = str(n.get("node_id", "N")).replace("-", "_").replace(".", "_")
         if nid in seen_ids:
@@ -136,6 +197,7 @@ def _tree_to_mermaid(bundle: dict[str, Any]) -> str:
         seen_ids.add(nid)
         label = f"{n.get('title', '')} [{n.get('evidence_label', 'plausible')}]".replace('"', "'")
         lines.append(f'    {nid}["{label[:75]}"]')
+    root_anchor = "ROOT" if "ROOT" in seen_ids else (next(iter(seen_ids)) if seen_ids else None)
     for n in nodes:
         nid = str(n.get("node_id", "N")).replace("-", "_").replace(".", "_")
         pid = n.get("parent_id")
@@ -143,6 +205,8 @@ def _tree_to_mermaid(bundle: dict[str, Any]) -> str:
             pid_clean = str(pid).replace("-", "_").replace(".", "_")
             if pid_clean in seen_ids:
                 lines.append(f"    {pid_clean} --> {nid}")
+            elif root_anchor and nid != root_anchor:
+                lines.append(f"    {root_anchor} --> {nid}")
     return "\n".join(lines)
 
 
@@ -236,9 +300,10 @@ def build_exp5_graph(
             "Also inspect which of the 9 high-level categories appear under-explored relative to "
             "adversary capabilities (OC1-OC5) across technical, operational, physical, supply-chain, or organizational angles."
         )
+        nodes_ctx = prepare_doc_context(json.dumps(state["nodes"], indent=2), 60000, label="exp5.critic_nodes")
         usr = (
             f"{PUBLIC_EVIDENCE_DIGEST}\n\n"
-            f"Draft Attack Tree Nodes ({len(state['nodes'])}):\n{json.dumps(state['nodes'], indent=2)[:60000]}\n\n"
+            f"Draft Attack Tree Nodes ({len(state['nodes'])}):\n{nodes_ctx}\n\n"
             "Return the complete AttackTreeBundle preserving ALL existing nodes with verified labels/citations, "
             "and record any thin categories or unexamined angles in `critic_note`."
         )
@@ -263,8 +328,14 @@ def build_exp5_graph(
             if n.node_id not in {o["node_id"] for o in state["nodes"]}:
                 merged.append(n.model_dump())
 
-        bundle = {"root_goal": res.root_goal, "setup_name": state["setup_name"], "nodes": merged}
-        return {"nodes": merged, "final_bundle": bundle}
+        verified_nodes, downgraded_cnt = _verify_citations(merged)
+        bundle = {
+            "root_goal": res.root_goal,
+            "setup_name": state["setup_name"],
+            "nodes": verified_nodes,
+            "unverified_citations_downgraded": downgraded_cnt,
+        }
+        return {"nodes": verified_nodes, "final_bundle": bundle}
 
     def refiner_node(state: TreeBakeoffState) -> dict[str, Any]:
         sys_p = (
@@ -365,7 +436,7 @@ def build_exp5_graph(
             lambda s: _domain_executor(
                 s,
                 "cyber_and_ai",
-                s["categories"][:5],
+                _split_categories_for_specialists(s["categories"])[0],
             ),
         )
         g.add_node(
@@ -373,7 +444,7 @@ def build_exp5_graph(
             lambda s: _domain_executor(
                 s,
                 "physical_supply_humint",
-                s["categories"][5:],
+                _split_categories_for_specialists(s["categories"])[1],
             ),
         )
         g.add_node("critic_merge", evidence_critic_node)
@@ -397,11 +468,13 @@ def run_exp5(
     provider: str | None = None,
     tracker: UsageTracker | None = None,
     rate_limiter: RateLimiter | None = None,
+    resume: bool = False,
 ) -> dict[str, Any]:
     """Run Experiment 5 (Attack Trees That Argue Back + 4-Architecture Bake-Off)."""
     tracker = tracker or UsageTracker()
     rate_limiter = rate_limiter or RateLimiter()
     output_dir.mkdir(parents=True, exist_ok=True)
+    ckpt_dir = output_dir / ".checkpoints"
 
     rand_data = json.loads((data_dir / "rand_38_vectors.json").read_text(encoding="utf-8"))
     categories = rand_data["categories"]
@@ -419,6 +492,16 @@ def run_exp5(
     bakeoff_rows: list[dict[str, Any]] = []
     for model_name in models:
         for arch in architectures:
+            ckpt_file = ckpt_dir / f"exp5_{model_name}_{arch}.json"
+            cached = load_checkpoint(ckpt_file) if resume else None
+            if cached and "row" in cached:
+                row = cached["row"]
+                if arch in ("generator_critic", "domain_specialists"):
+                    mmd_path = output_dir / f"exp5_{model_name}_{arch}_tree.mmd"
+                    mmd_path.write_text(_tree_to_mermaid(row["tree_bundle"]), encoding="utf-8")
+                bakeoff_rows.append(row)
+                continue
+
             calls_before = len(tracker.calls)
             app = build_exp5_graph(
                 arch, model_name=model_name, provider=provider, tracker=tracker, rate_limiter=rate_limiter
@@ -461,21 +544,23 @@ def run_exp5(
                 mmd_path = output_dir / f"exp5_{model_name}_{arch}_tree.mmd"
                 mmd_path.write_text(_tree_to_mermaid(bundle), encoding="utf-8")
 
-            bakeoff_rows.append(
-                {
-                    "model": model_name,
-                    "architecture": arch,
-                    "node_count": len(nodes),
-                    "rand_coverage": score["coverage"],
-                    "matched_vector_count": len(score["matched_ref_ids"]),
-                    "matched_vector_ids": score["matched_ref_ids"],
-                    "evidence_labels": label_counts,
-                    "total_tokens": total_tokens,
-                    "estimated_cost_usd": total_cost,
-                    "total_latency_s": total_latency,
-                    "tree_bundle": bundle,
-                }
-            )
+            row = {
+                "model": model_name,
+                "architecture": arch,
+                "node_count": len(nodes),
+                "rand_coverage": score["coverage"],
+                "matched_vector_count": len(score["matched_ref_ids"]),
+                "matched_vector_ids": score["matched_ref_ids"],
+                "evidence_labels": label_counts,
+                "unverified_citations_downgraded": bundle.get("unverified_citations_downgraded", 0),
+                "total_tokens": total_tokens,
+                "estimated_cost_usd": total_cost,
+                "total_latency_s": total_latency,
+                "tree_bundle": bundle,
+            }
+            if resume:
+                save_checkpoint(ckpt_file, {"row": row})
+            bakeoff_rows.append(row)
 
     out_path = output_dir / "exp5_results.json"
     out_path.write_text(json.dumps({"experiment": "exp5_attack_trees_bakeoff", "runs": bakeoff_rows}, indent=2), encoding="utf-8")

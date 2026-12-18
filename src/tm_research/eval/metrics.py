@@ -25,6 +25,7 @@ Key Constants & Functions
 
 from __future__ import annotations
 
+import csv
 import json
 import math
 import random
@@ -74,6 +75,31 @@ def normalize_id(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
 
 
+NON_SOFTWARE_DESC_PHRASES = (
+    "security guard",
+    "human guard",
+    "human operator",
+    "human personnel",
+    "physical building",
+    "scif building",
+    "mantrap",
+    "access vestibule",
+    "hvac duct",
+    "hvac penetration",
+    "physical door",
+    "perimeter fence",
+)
+
+
+def _stem_token(word: str) -> str:
+    """Lightweight plural/suffix normalization for security identifiers and prose."""
+    if len(word) > 4 and word.endswith("ies"):
+        return word[:-3] + "y"
+    if len(word) > 4 and word.endswith("s") and not word.endswith(("ss", "us", "is")):
+        return word[:-1]
+    return word
+
+
 def match_predictions_to_reference(
     predicted_texts: list[str],
     reference_texts: list[str],
@@ -97,7 +123,7 @@ def match_predictions_to_reference(
         }
 
     def _ngrams(s: str) -> list[str]:
-        words = [w for w in re.findall(r"[a-z0-9]{2,}", s.lower()) if w not in STOPWORDS]
+        words = [_stem_token(w) for w in re.findall(r"[a-z0-9]{2,}", s.lower()) if w not in STOPWORDS]
         bigrams = [f"{words[i]}_{words[i+1]}" for i in range(len(words) - 1)]
         return words + bigrams
 
@@ -123,7 +149,7 @@ def match_predictions_to_reference(
     sim_mat = pred_mat @ ref_mat.T
 
     def _tokens(s: str) -> set[str]:
-        return {w for w in re.findall(r"[a-z0-9]{3,}", s.lower()) if w not in STOPWORDS}
+        return {_stem_token(w) for w in re.findall(r"[a-z0-9]{3,}", s.lower()) if w not in STOPWORDS}
 
     ref_toks = [_tokens(t) for t in reference_texts]
     pred_toks = [_tokens(t) for t in predicted_texts]
@@ -351,13 +377,19 @@ def validate_threagile_model(model_dict: dict[str, Any], schema_path: Path | Non
     non_software_leaks: list[str] = []
     for section_name, mapping in (("technical_asset", tech_assets), ("trust_boundary", boundaries)):
         for key, item in mapping.items():
-            blob = f"{key} {item.get('description', '') if isinstance(item, dict) else ''}".lower()
-            hits = [kw for kw in NON_SOFTWARE_KEYWORDS if re.search(rf"\b{re.escape(kw)}\b", blob)]
-            if hits:
-                # Only warn if the asset name itself appears physical/human
-                name_hits = [kw for kw in NON_SOFTWARE_KEYWORDS if re.search(rf"\b{re.escape(kw)}\b", key.lower())]
-                if name_hits:
-                    non_software_leaks.append(f"{section_name}:{key} ({','.join(name_hits)})")
+            name_hits = [kw for kw in NON_SOFTWARE_KEYWORDS if re.search(rf"\b{re.escape(kw)}\b", key.lower())]
+            desc_hits: list[str] = []
+            if isinstance(item, dict):
+                desc = str(item.get("description", "")).lower()
+                for phrase in NON_SOFTWARE_DESC_PHRASES:
+                    for m in re.finditer(rf"\b{re.escape(phrase)}\b", desc):
+                        prefix = desc[max(0, m.start() - 24) : m.start()]
+                        if not re.search(r"\b(no|not|without|excluding|outside|never)\b", prefix):
+                            desc_hits.append(phrase)
+                            break
+            all_hits = list(dict.fromkeys(name_hits + desc_hits))
+            if all_hits:
+                non_software_leaks.append(f"{section_name}:{key} ({','.join(all_hits)})")
 
     if non_software_leaks:
         warnings.append(f"Possible non-software/physical/human entities included: {non_software_leaks}")
@@ -373,11 +405,11 @@ def validate_threagile_model(model_dict: dict[str, Any], schema_path: Path | Non
 def score_threagile_against_ground_truth(pred_yaml: dict[str, Any], gt_yaml: dict[str, Any]) -> dict[str, Any]:
     """Compare extracted data_assets, technical_assets, trust_boundaries, and data flows to ground truth."""
 
-    def _prf(pred_names: list[str], gt_names: list[str]) -> dict[str, Any]:
+    def _prf(pred_names: list[str], gt_names: list[str]) -> tuple[dict[str, Any], list[tuple[str, str]]]:
         if not pred_names and not gt_names:
-            return {"precision": 1.0, "recall": 1.0, "f1": 1.0, "matched": 0, "gt_count": 0, "pred_count": 0}
+            return {"precision": 1.0, "recall": 1.0, "f1": 1.0, "matched": 0, "gt_count": 0, "pred_count": 0}, []
         if not pred_names or not gt_names:
-            return {"precision": 0.0, "recall": 0.0, "f1": 0.0, "matched": 0, "gt_count": len(gt_names), "pred_count": len(pred_names)}
+            return {"precision": 0.0, "recall": 0.0, "f1": 0.0, "matched": 0, "gt_count": len(gt_names), "pred_count": len(pred_names)}, []
         res = match_predictions_to_reference(
             [p.replace("-", " ") for p in pred_names],
             [g.replace("-", " ") for g in gt_names],
@@ -390,40 +422,85 @@ def score_threagile_against_ground_truth(pred_yaml: dict[str, Any], gt_yaml: dic
         p = m_pred / len(pred_names)
         r = m_ref / len(gt_names)
         f1 = (2 * p * r / (p + r)) if (p + r) > 0 else 0.0
-        return {
-            "precision": round(p, 4),
-            "recall": round(r, 4),
-            "f1": round(f1, 4),
-            "matched": m_ref,
-            "gt_count": len(gt_names),
-            "pred_count": len(pred_names),
-            "matched_gt_ids": res["matched_ref_ids"],
-        }
+        pairs = [(pred_names[d["pred_index"]], d["ref_id"]) for d in res["match_details"]]
+        return (
+            {
+                "precision": round(p, 4),
+                "recall": round(r, 4),
+                "f1": round(f1, 4),
+                "matched": m_ref,
+                "gt_count": len(gt_names),
+                "pred_count": len(pred_names),
+                "matched_gt_ids": res["matched_ref_ids"],
+            },
+            pairs,
+        )
 
-    pred_da = list((pred_yaml.get("data_assets") or {}).keys())
-    gt_da = list((gt_yaml.get("data_assets") or {}).keys())
+    pred_da_map = pred_yaml.get("data_assets") or {}
+    gt_da_map = gt_yaml.get("data_assets") or {}
+    pred_ta_map = pred_yaml.get("technical_assets") or {}
+    gt_ta_map = gt_yaml.get("technical_assets") or {}
+    pred_tb_map = pred_yaml.get("trust_boundaries") or {}
+    gt_tb_map = gt_yaml.get("trust_boundaries") or {}
 
-    pred_ta = list((pred_yaml.get("technical_assets") or {}).keys())
-    gt_ta = list((gt_yaml.get("technical_assets") or {}).keys())
+    pred_da = list(pred_da_map.keys())
+    gt_da = list(gt_da_map.keys())
+    pred_ta = list(pred_ta_map.keys())
+    gt_ta = list(gt_ta_map.keys())
+    pred_tb = list(pred_tb_map.keys())
+    gt_tb = list(gt_tb_map.keys())
 
-    pred_tb = list((pred_yaml.get("trust_boundaries") or {}).keys())
-    gt_tb = list((gt_yaml.get("trust_boundaries") or {}).keys())
-
-    def _flows(y: dict[str, Any]) -> list[str]:
+    def _flows_with_meta(y: dict[str, Any]) -> tuple[list[str], dict[str, dict[str, Any]]]:
         out: list[str] = []
+        meta: dict[str, dict[str, Any]] = {}
         for src, ta in (y.get("technical_assets") or {}).items():
             for lname, link in (ta.get("communication_links") or {}).items():
                 tgt = link.get("target", "")
-                out.append(f"{src} to {tgt} {lname} {link.get('protocol', '')}")
-        return out
+                key = f"{src} to {tgt} {lname} {link.get('protocol', '')}"
+                out.append(key)
+                meta[key] = link
+        return out, meta
 
-    pred_fl = _flows(pred_yaml)
-    gt_fl = _flows(gt_yaml)
+    pred_fl, pred_fl_meta = _flows_with_meta(pred_yaml)
+    gt_fl, gt_fl_meta = _flows_with_meta(gt_yaml)
 
-    da_scores = _prf(pred_da, gt_da)
-    ta_scores = _prf(pred_ta, gt_ta)
-    tb_scores = _prf(pred_tb, gt_tb)
-    fl_scores = _prf(pred_fl, gt_fl)
+    da_scores, da_pairs = _prf(pred_da, gt_da)
+    ta_scores, ta_pairs = _prf(pred_ta, gt_ta)
+    tb_scores, tb_pairs = _prf(pred_tb, gt_tb)
+    fl_scores, fl_pairs = _prf(pred_fl, gt_fl)
+
+    # Structural fidelity checks beyond entity IDs
+    ta_pred_to_gt = dict(ta_pairs)
+    da_pred_to_gt = dict(da_pairs)
+
+    type_matches = [
+        1.0
+        if (pred_ta_map.get(p_id, {}).get("type") == gt_ta_map.get(g_id, {}).get("type"))
+        else 0.0
+        for p_id, g_id in ta_pairs
+    ]
+    asset_type_acc = round(sum(type_matches) / len(type_matches), 4) if type_matches else 0.0
+
+    tb_overlaps: list[float] = []
+    for p_tb, g_tb in tb_pairs:
+        p_inside = {ta_pred_to_gt.get(x, x) for x in (pred_tb_map.get(p_tb, {}).get("technical_assets_inside") or [])}
+        g_inside = set(gt_tb_map.get(g_tb, {}).get("technical_assets_inside") or [])
+        union = p_inside | g_inside
+        tb_overlaps.append(1.0 if not union else len(p_inside & g_inside) / len(union))
+    boundary_membership_acc = round(sum(tb_overlaps) / len(tb_overlaps), 4) if tb_overlaps else 0.0
+
+    link_checks: list[float] = []
+    for p_fl, g_fl in fl_pairs:
+        pm = pred_fl_meta.get(p_fl, {})
+        gm = gt_fl_meta.get(g_fl, {})
+        proto_ok = 1.0 if pm.get("protocol") == gm.get("protocol") else 0.0
+        p_sent = {da_pred_to_gt.get(x, x) for x in (pm.get("data_assets_sent") or [])}
+        g_sent = set(gm.get("data_assets_sent") or [])
+        data_ok = 1.0 if (not g_sent or bool(p_sent & g_sent)) else 0.0
+        link_checks.append((proto_ok + data_ok) / 2.0)
+    link_attr_acc = round(sum(link_checks) / len(link_checks), 4) if link_checks else 0.0
+
+    overall_fidelity = round((asset_type_acc + boundary_membership_acc + link_attr_acc) / 3.0, 4)
 
     macro_f1 = round((da_scores["f1"] + ta_scores["f1"] + tb_scores["f1"] + fl_scores["f1"]) / 4.0, 4)
     return {
@@ -432,6 +509,12 @@ def score_threagile_against_ground_truth(pred_yaml: dict[str, Any], gt_yaml: dic
         "trust_boundaries": tb_scores,
         "communication_links": fl_scores,
         "macro_f1": macro_f1,
+        "structural_fidelity": {
+            "asset_type_accuracy": asset_type_acc,
+            "boundary_membership_accuracy": boundary_membership_acc,
+            "link_attribute_accuracy": link_attr_acc,
+            "overall_fidelity": overall_fidelity,
+        },
     }
 
 
@@ -473,3 +556,80 @@ def sample_mappings_for_human_audit(
         copy.setdefault("human_reviewer_notes", "")
         out.append(copy)
     return out
+
+
+def summarize_exp1_human_audit(audit_csv_path: Path) -> dict[str, Any]:
+    """Compute invalid_rate and novel-valid breakdown from a graded Exp 1 audit CSV."""
+    if not audit_csv_path.exists():
+        return {"exists": False, "groups": []}
+    by_group: dict[tuple[str, str], Counter[str]] = {}
+    with audit_csv_path.open(encoding="utf-8", newline="") as f:
+        for row in csv.DictReader(f):
+            key = (row.get("model", ""), row.get("setup", ""))
+            verdict = (row.get("human_verdict") or "").strip().upper() or "UNGRADED"
+            by_group.setdefault(key, Counter())[verdict] += 1
+
+    groups: list[dict[str, Any]] = []
+    for (model, setup), counts in sorted(by_group.items()):
+        total = sum(counts.values())
+        ungraded = counts.get("UNGRADED", 0)
+        graded = total - ungraded
+        invalid = counts.get("INVALID_HALLUCINATED", 0)
+        novel = counts.get("VALID_NOVEL", 0)
+        dup = counts.get("DUPLICATE", 0)
+        groups.append(
+            {
+                "model": model,
+                "setup": setup,
+                "total_rows": total,
+                "graded_rows": graded,
+                "ungraded_rows": ungraded,
+                "valid_novel": novel,
+                "duplicate": dup,
+                "invalid_hallucinated": invalid,
+                "invalid_rate": round(invalid / graded, 4) if graded else None,
+            }
+        )
+    return {"exists": True, "groups": groups}
+
+
+def summarize_exp4_human_audit(audit_csv_path: Path) -> dict[str, Any]:
+    """Compute mapping error_rate by coverage_strength from a graded Exp 4 audit CSV."""
+    if not audit_csv_path.exists():
+        return {"exists": False, "total_rows": 0, "graded_rows": 0, "error_rate": None, "by_strength": {}}
+    verdicts: Counter[str] = Counter()
+    by_strength: dict[str, Counter[str]] = {}
+    with audit_csv_path.open(encoding="utf-8", newline="") as f:
+        for row in csv.DictReader(f):
+            v = (row.get("human_verdict") or "").strip().upper() or "UNGRADED"
+            strength = (row.get("coverage_strength") or "unknown").strip().lower()
+            verdicts[v] += 1
+            by_strength.setdefault(strength, Counter())[v] += 1
+
+    total = sum(verdicts.values())
+    graded = total - verdicts.get("UNGRADED", 0)
+    correct = verdicts.get("CORRECT", 0)
+    err_rate = round(1.0 - (correct / graded), 4) if graded else None
+
+    strength_summary: dict[str, Any] = {}
+    for strength, cnt in sorted(by_strength.items()):
+        s_total = sum(cnt.values())
+        s_graded = s_total - cnt.get("UNGRADED", 0)
+        s_correct = cnt.get("CORRECT", 0)
+        strength_summary[strength] = {
+            "total": s_total,
+            "graded": s_graded,
+            "correct": s_correct,
+            "error_rate": round(1.0 - (s_correct / s_graded), 4) if s_graded else None,
+            "counts": dict(cnt),
+        }
+
+    return {
+        "exists": True,
+        "total_rows": total,
+        "graded_rows": graded,
+        "ungraded_rows": verdicts.get("UNGRADED", 0),
+        "verdict_counts": dict(verdicts),
+        "error_rate": err_rate,
+        "by_strength": strength_summary,
+    }

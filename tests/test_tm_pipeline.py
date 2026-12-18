@@ -474,3 +474,95 @@ def test_qa_mastery_handbook_has_50_unique_qas(tmp_path: Path) -> None:
     assert out.exists() and out.stat().st_size > 1000
 
 
+def test_description_leak_guard_and_structural_fidelity() -> None:
+    schema_path = RAW_DIR / "threagile_schema.json"
+    model_dict = yaml.safe_load((DATA_DIR / "threagile_sl5_ground_truth.yaml").read_text(encoding="utf-8"))
+    # Ground truth has structural fidelity 1.0 against itself
+    scored = score_threagile_against_ground_truth(model_dict, model_dict)
+    assert scored["structural_fidelity"]["overall_fidelity"] == 1.0
+
+    # A generic asset name hiding a human guard in its description MUST be caught,
+    # whereas a negated mention ("no human guard") must NOT trigger a false leak.
+    leaked = yaml.safe_load((DATA_DIR / "threagile_sl5_ground_truth.yaml").read_text(encoding="utf-8"))
+    leaked["technical_assets"]["facility-gatekeeper"] = dict(leaked["technical_assets"]["quarantine-review-service"])
+    leaked["technical_assets"]["facility-gatekeeper"]["id"] = "facility-gatekeeper"
+    leaked["technical_assets"]["facility-gatekeeper"]["description"] = "Human guard stationed at Red Zone door"
+    val = validate_threagile_model(leaked, schema_path=schema_path)
+    assert any("facility-gatekeeper" in leak for leak in val["non_software_leaks"])
+
+    clean = yaml.safe_load((DATA_DIR / "threagile_sl5_ground_truth.yaml").read_text(encoding="utf-8"))
+    clean["technical_assets"]["quarantine-review-service"]["description"] = "Automated scan with no human guard"
+    val_clean = validate_threagile_model(clean, schema_path=schema_path)
+    assert not val_clean["non_software_leaks"]
+
+
+def test_compact_plan_json_and_exp5_citation_verification() -> None:
+    from tm_research.agents.exp3_threagile_extractor import _compact_plan_json
+    from tm_research.agents.exp5_attack_trees_bakeoff import _split_categories_for_specialists, _verify_citations
+
+    huge_plan = {
+        "title": "Test",
+        "technical_assets": [
+            {"id": f"svc-{i}", "title": f"Svc {i}", "description": "x" * 2000} for i in range(30)
+        ],
+    }
+    compacted = _compact_plan_json(huge_plan, max_chars=5000)
+    parsed = json.loads(compacted)
+    assert len(parsed["technical_assets"]) == 30
+
+    nodes = [
+        {"node_id": "N1", "evidence_label": "documented", "evidence_citation": "RAND RR-A2849-1"},
+        {"node_id": "N2", "evidence_label": "documented", "evidence_citation": "Hallucinated Blog 2099"},
+    ]
+    verified, downgraded = _verify_citations(nodes)
+    assert downgraded == 1
+    assert verified[0]["evidence_label"] == "documented"
+    assert verified[1]["evidence_label"] == "plausible"
+    assert "unverified citation" in verified[1]["critic_note"]
+
+    # Order-independent semantic split for specialists
+    cyber, phys = _split_categories_for_specialists(["Human Intelligence", "AI-Specific Attack Vectors", "Supply Chain Attacks", "Running Unauthorized Code"])
+    assert set(cyber) == {"AI-Specific Attack Vectors", "Running Unauthorized Code"}
+    assert set(phys) == {"Human Intelligence", "Supply Chain Attacks"}
+
+
+def test_human_audit_csv_scoring_and_checkpoint_resume(tmp_path: Path, monkeypatch) -> None:
+    from tm_research.eval.metrics import summarize_exp1_human_audit, summarize_exp4_human_audit
+    import tm_research.agents.exp1_reference_benchmark as m1
+
+    exp1_csv = tmp_path / "exp1_audit.csv"
+    exp1_csv.write_text(
+        "model,setup,threat_id,title,component,description,human_verdict,notes\n"
+        "m1,s1,T1,A,C,D,VALID_NOVEL,\n"
+        "m1,s1,T2,B,C,D,INVALID_HALLUCINATED,\n"
+        "m1,s1,T3,E,C,D,,\n",
+        encoding="utf-8",
+    )
+    s1 = summarize_exp1_human_audit(exp1_csv)
+    assert s1["groups"][0]["graded_rows"] == 2
+    assert s1["groups"][0]["invalid_rate"] == 0.5
+
+    exp4_csv = tmp_path / "exp4_audit.csv"
+    exp4_csv.write_text(
+        "model,control_id,control_title,family,vector_id,coverage_strength,confidence,rationale,human_verdict,human_reviewer_notes\n"
+        "m1,AC-2,Acct,AC,V07,direct,0.9,r,CORRECT,\n"
+        "m1,IR-4,IR,IR,V05,indirect,0.7,r,OVERSTATED,\n",
+        encoding="utf-8",
+    )
+    s4 = summarize_exp4_human_audit(exp4_csv)
+    assert s4["error_rate"] == 0.5
+    assert s4["by_strength"]["direct"]["error_rate"] == 0.0
+    assert s4["by_strength"]["indirect"]["error_rate"] == 1.0
+
+    # Checkpointing avoids calling LLM again on resume=True
+    exp1_json = json.dumps({"system_name": "K8s", "setup_name": "single_prompt", "threats": [], "reviewer_notes": []})
+    stub = _SchemaAwareStubModel(responses=[exp1_json])
+    monkeypatch.setattr(m1, "build_chat_model", lambda **_: stub)
+    out_dir = tmp_path / "runs"
+    m1.run_exp1(data_dir=DATA_DIR, output_dir=out_dir, models=["m"], setups=["single_prompt"], n_runs=1, resume=True)
+    calls_after_first = stub.idx
+    assert calls_after_first == 1
+    m1.run_exp1(data_dir=DATA_DIR, output_dir=out_dir, models=["m"], setups=["single_prompt"], n_runs=1, resume=True)
+    assert stub.idx == calls_after_first
+
+

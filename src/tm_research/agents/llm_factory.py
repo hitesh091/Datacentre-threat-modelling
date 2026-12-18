@@ -32,7 +32,9 @@ import shutil
 import subprocess
 import threading
 import time
+import warnings
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Any, List, Optional, Type, TypeVar
 
 from dotenv import load_dotenv
@@ -77,6 +79,7 @@ class UsageTracker:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self.calls: list[CallTelemetry] = []
+        self._warned_unknown_models: set[str] = set()
 
     def record(
         self,
@@ -88,6 +91,14 @@ class UsageTracker:
         output_tokens: int,
         latency_s: float,
     ) -> None:
+        if model not in MODEL_PRICING_PER_1M:
+            with self._lock:
+                if model not in self._warned_unknown_models:
+                    self._warned_unknown_models.add(model)
+                    warnings.warn(
+                        f"Model '{model}' not in MODEL_PRICING_PER_1M; falling back to default (0.30, 1.20) USD/1M.",
+                        stacklevel=2,
+                    )
         in_rate, out_rate = MODEL_PRICING_PER_1M.get(model, (0.30, 1.20))
         cost = (input_tokens * in_rate + output_tokens * out_rate) / 1_000_000.0
         entry = CallTelemetry(
@@ -294,6 +305,35 @@ def build_chat_model(
     )
 
 
+def prepare_doc_context(text: str, max_chars: int = 60000, label: str = "document") -> str:
+    """Return text bounded to `max_chars`, emitting a warning instead of silent truncation."""
+    if len(text) <= max_chars:
+        return text
+    warnings.warn(
+        f"Truncated {label} from {len(text):,} to {max_chars:,} chars.",
+        stacklevel=2,
+    )
+    return text[:max_chars]
+
+
+def load_checkpoint(path: Path) -> dict[str, Any] | None:
+    """Read a JSON checkpoint file if present and valid."""
+    if not path.exists():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def save_checkpoint(path: Path, payload: dict[str, Any]) -> None:
+    """Atomically write a JSON checkpoint file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    tmp.replace(path)
+
+
 def _extract_json_block(text: str) -> str:
     fenced = re.search(r"```(?:json)?\s*([\s\S]*?)```", text)
     if fenced:
@@ -360,11 +400,12 @@ def invoke_structured(
             if isinstance(parsed, schema):
                 # Ensure telemetry is logged even if structured wrapper omits usage metadata
                 if len(tracker.calls) == calls_before:
+                    schema_len = len(json.dumps(schema.model_json_schema()))
                     tracker.record(
                         experiment=experiment,
                         setup=setup,
                         model=model_name,
-                        input_tokens=max(1, (len(system_prompt) + len(user_prompt)) // 4),
+                        input_tokens=max(1, (len(system_prompt) + len(user_prompt) + schema_len) // 4),
                         output_tokens=max(1, len(parsed.model_dump_json()) // 4),
                         latency_s=time.monotonic() - t0,
                     )

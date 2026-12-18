@@ -74,6 +74,18 @@ def main() -> None:
     )
     parser.add_argument("--n-runs", type=int, default=int(os.getenv("TM_REPEATED_RUNS", "3")))
     parser.add_argument("--rpm", type=int, default=int(os.getenv("TM_RPM_LIMIT", "3")))
+    parser.add_argument(
+        "--judge-model",
+        default=os.getenv("TM_JUDGE_MODEL") or None,
+        help="Optional separate judge model for Exp 2 semantic comparison (avoids self-judging bias)",
+    )
+    parser.add_argument(
+        "--no-resume",
+        action="store_false",
+        dest="resume",
+        default=True,
+        help="Disable per-run checkpoint resume and recompute all runs from scratch",
+    )
     args = parser.parse_args()
 
     RUNS_DIR.mkdir(parents=True, exist_ok=True)
@@ -81,8 +93,15 @@ def main() -> None:
 
     tracker = UsageTracker()
     limiter = RateLimiter(rpm=args.rpm)
+    telemetry_path = RUNS_DIR / "usage_telemetry.json"
 
-    print(f"Running {args.experiments} | provider={args.provider} | models={args.models} | rpm={args.rpm}")
+    def _flush_telemetry() -> None:
+        telemetry_path.write_text(json.dumps(tracker.summary(), indent=2), encoding="utf-8")
+
+    print(
+        f"Running {args.experiments} | provider={args.provider} | models={args.models} "
+        f"| rpm={args.rpm} | resume={args.resume}"
+    )
 
     if "exp1" in args.experiments:
         print("\n=== Running Experiment 1: Held-Out Kubernetes Reference Benchmark ===")
@@ -94,7 +113,9 @@ def main() -> None:
             provider=args.provider,
             tracker=tracker,
             rate_limiter=limiter,
+            resume=args.resume,
         )
+        _flush_telemetry()
 
     if "exp2" in args.experiments:
         print("\n=== Running Experiment 2: STPA-Sec vs STRIDE on SL5 Facility ===")
@@ -102,10 +123,13 @@ def main() -> None:
             data_dir=DATA_DIR,
             output_dir=RUNS_DIR,
             models=args.models,
+            judge_model=args.judge_model,
             provider=args.provider,
             tracker=tracker,
             rate_limiter=limiter,
+            resume=args.resume,
         )
+        _flush_telemetry()
 
     if "exp3" in args.experiments:
         print("\n=== Running Experiment 3: Public Docs -> Threagile YAML Extraction ===")
@@ -117,7 +141,9 @@ def main() -> None:
             provider=args.provider,
             tracker=tracker,
             rate_limiter=limiter,
+            resume=args.resume,
         )
+        _flush_telemetry()
 
     if "exp4" in args.experiments:
         print("\n=== Running Experiment 4: SL5 60 Controls -> RAND 38 Vectors Mapping ===")
@@ -128,7 +154,9 @@ def main() -> None:
             provider=args.provider,
             tracker=tracker,
             rate_limiter=limiter,
+            resume=args.resume,
         )
+        _flush_telemetry()
 
     if "exp5" in args.experiments:
         print("\n=== Running Experiment 5: Attack Trees That Argue Back + Architecture Bake-Off ===")
@@ -139,10 +167,11 @@ def main() -> None:
             provider=args.provider,
             tracker=tracker,
             rate_limiter=limiter,
+            resume=args.resume,
         )
+        _flush_telemetry()
 
-    telemetry_path = RUNS_DIR / "usage_telemetry.json"
-    telemetry_path.write_text(json.dumps(tracker.summary(), indent=2), encoding="utf-8")
+    _flush_telemetry()
     figs = generate_all_plots(RUNS_DIR, FIG_DIR, DATA_DIR)
     print(f"\nDone! Usage telemetry -> {telemetry_path}")
     print(f"Generated {len(figs)} figure(s): {[str(f) for f in figs]}")

@@ -69,11 +69,20 @@ from __future__ import annotations
 import csv
 import json
 from pathlib import Path
+import time
 from typing import Any, Literal, TypedDict
 
 from tm_research.agents.graph_compat import END, START, StateGraph
 
-from tm_research.agents.llm_factory import RateLimiter, UsageTracker, build_chat_model, invoke_structured
+from tm_research.agents.llm_factory import (
+    RateLimiter,
+    UsageTracker,
+    build_chat_model,
+    invoke_structured,
+    load_checkpoint,
+    prepare_doc_context,
+    save_checkpoint,
+)
 from tm_research.eval.metrics import sample_mappings_for_human_audit
 from tm_research.schemas import ControlMappingBatchResult, GapAuditResult
 
@@ -112,42 +121,47 @@ def build_exp4_graph(
         controls = state["controls_by_family"][fam]
         rand_text = _format_rand_catalog(state["rand_vectors"])
 
-        controls_payload = [
-            {
-                "control_id": c["control_id"],
-                "title": c["title"],
-                "nist_text": c["nist_control_text"][:3000],
-                "sl5_guidance": c["sl5_supplemental_guidance"][:3000],
-                "parameters": c["parameter_values"][:1500],
-            }
-            for c in controls
-        ]
-
         sys_p = (
             "You are a frontier AI security architect mapping SL5 Standard controls (NIST SP 800-53/161 + ICD 705) "
             "to RAND's 38 attack vectors against model weights. Be conservative and precise: only link a control "
             "to vectors it genuinely mitigates or substantially constrains. Provide an auditable rationale citing "
             "the specific SL5 mechanism."
         )
-        usr_p = (
-            f"Control Family: {fam}\n\n"
-            f"Controls in Family:\n{json.dumps(controls_payload, indent=2)}\n\n"
-            f"RAND 38 Attack Vectors:\n{rand_text}\n\n"
-            "Map EVERY control in this family to its addressed RAND vector IDs (V01..V38) with coverage_strength "
-            "(direct | partial | indirect), rationale, and confidence [0,1]. Leave addressed_vectors empty only if purely governance."
-        )
-        out = invoke_structured(
-            llm,
-            ControlMappingBatchResult,
-            sys_p,
-            usr_p,
-            tracker=tracker,
-            rate_limiter=rate_limiter,
-            experiment="exp4",
-            setup=f"map_family_{fam}",
-            model_name=state["model_name"],
-        )
-        updated = list(state.get("raw_mappings", [])) + [m.model_dump() for m in out.mappings]
+        # Chunk large families (e.g., SC=15, SR=11) into <=6 controls so outputs don't hit token limits
+        batch_mappings: list[dict[str, Any]] = []
+        chunk_size = 6
+        for start in range(0, len(controls), chunk_size):
+            chunk = controls[start : start + chunk_size]
+            controls_payload = [
+                {
+                    "control_id": c["control_id"],
+                    "title": c["title"],
+                    "nist_text": prepare_doc_context(c["nist_control_text"], 3000, label=f"exp4.{c['control_id']}.nist"),
+                    "sl5_guidance": prepare_doc_context(c["sl5_supplemental_guidance"], 3000, label=f"exp4.{c['control_id']}.sl5"),
+                    "parameters": prepare_doc_context(c["parameter_values"], 1500, label=f"exp4.{c['control_id']}.params"),
+                }
+                for c in chunk
+            ]
+            usr_p = (
+                f"Control Family: {fam}\n\n"
+                f"Controls in Family:\n{json.dumps(controls_payload, indent=2)}\n\n"
+                f"RAND 38 Attack Vectors:\n{rand_text}\n\n"
+                "Map EVERY control in this family to its addressed RAND vector IDs (V01..V38) with coverage_strength "
+                "(direct | partial | indirect), rationale, and confidence [0,1]. Leave addressed_vectors empty only if purely governance."
+            )
+            out = invoke_structured(
+                llm,
+                ControlMappingBatchResult,
+                sys_p,
+                usr_p,
+                tracker=tracker,
+                rate_limiter=rate_limiter,
+                experiment="exp4",
+                setup=f"map_family_{fam}",
+                model_name=state["model_name"],
+            )
+            batch_mappings.extend(m.model_dump() for m in out.mappings)
+        updated = list(state.get("raw_mappings", [])) + batch_mappings
         return {"raw_mappings": updated, "current_idx": idx + 1}
 
     def route_next_family(state: Exp4State) -> Literal["map_next", "audit_icd_and_gaps"]:
@@ -241,11 +255,13 @@ def run_exp4(
     provider: str | None = None,
     tracker: UsageTracker | None = None,
     rate_limiter: RateLimiter | None = None,
+    resume: bool = False,
 ) -> dict[str, Any]:
     """Run Experiment 4 mapping SL5 60 controls + ICD 705 onto RAND's 38 attack vectors."""
     tracker = tracker or UsageTracker()
     rate_limiter = rate_limiter or RateLimiter()
     output_dir.mkdir(parents=True, exist_ok=True)
+    ckpt_dir = output_dir / ".checkpoints"
 
     sl5_data = json.loads((data_dir / "sl5_60_controls.json").read_text(encoding="utf-8"))
     icd_data = json.loads((data_dir / "sl5_icd705_requirements.json").read_text(encoding="utf-8"))
@@ -258,23 +274,33 @@ def run_exp4(
 
     summaries: list[dict[str, Any]] = []
     for model_name in models:
-        app = build_exp4_graph(
-            model_name=model_name, provider=provider, tracker=tracker, rate_limiter=rate_limiter
-        )
-        res = app.invoke(
-            {
-                "controls_by_family": by_family,
-                "family_order": family_order,
-                "current_idx": 0,
-                "icd705_reqs": icd_data["requirements"],
-                "rand_vectors": rand_data["vectors"],
-                "model_name": model_name,
-                "raw_mappings": [],
-                "audited_mappings": [],
-                "gap_report": {},
-            },
-            config={"recursion_limit": 40},
-        )
+        ckpt_file = ckpt_dir / f"exp4_{model_name}.json"
+        cached = load_checkpoint(ckpt_file) if resume else None
+        if cached and "res" in cached:
+            res = cached["res"]
+            wall_s = float(cached.get("wall_latency_s", 0.0))
+        else:
+            t0 = time.perf_counter()
+            app = build_exp4_graph(
+                model_name=model_name, provider=provider, tracker=tracker, rate_limiter=rate_limiter
+            )
+            res = app.invoke(
+                {
+                    "controls_by_family": by_family,
+                    "family_order": family_order,
+                    "current_idx": 0,
+                    "icd705_reqs": icd_data["requirements"],
+                    "rand_vectors": rand_data["vectors"],
+                    "model_name": model_name,
+                    "raw_mappings": [],
+                    "audited_mappings": [],
+                    "gap_report": {},
+                },
+                config={"recursion_limit": 40},
+            )
+            wall_s = round(time.perf_counter() - t0, 3)
+            if resume:
+                save_checkpoint(ckpt_file, {"res": res, "wall_latency_s": wall_s})
 
         valid_vector_ids = {v["vector_id"] for v in rand_data["vectors"]}
         flat_rows: list[dict[str, Any]] = []
@@ -350,6 +376,7 @@ def run_exp4(
         summaries.append(
             {
                 "model": model_name,
+                "wall_latency_s": wall_s,
                 "total_controls_mapped": len(res["audited_mappings"]),
                 "total_mapping_links": len(flat_rows),
                 "invalid_vector_links_dropped": len(invalid_vector_links),

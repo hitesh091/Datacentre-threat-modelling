@@ -73,11 +73,20 @@ from __future__ import annotations
 import csv
 import json
 from pathlib import Path
+import time
 from typing import Any, Literal, TypedDict
 
 from tm_research.agents.graph_compat import END, START, StateGraph
 
-from tm_research.agents.llm_factory import RateLimiter, UsageTracker, build_chat_model, invoke_structured
+from tm_research.agents.llm_factory import (
+    RateLimiter,
+    UsageTracker,
+    build_chat_model,
+    invoke_structured,
+    load_checkpoint,
+    prepare_doc_context,
+    save_checkpoint,
+)
 from tm_research.eval.metrics import compute_fleiss_kappa, compute_pairwise_jaccard, match_predictions_to_reference
 from tm_research.schemas import ThreatEntry, ThreatModelReport, ThreatReviewCritique
 
@@ -104,8 +113,9 @@ def _run_single_prompt_node(
         "Identify concrete architectural, cryptographic, configuration, logging, timing, and access-control "
         "threats in the described system. Focus strictly on realistic system threats."
     )
+    arch_ctx = prepare_doc_context(state["arch_docs"], 60000, label="exp1.arch_docs")
     user_prompt = (
-        f"System Architecture Documentation:\n\n{state['arch_docs'][:60000]}\n\n"
+        f"System Architecture Documentation:\n\n{arch_ctx}\n\n"
         "Produce 15-22 distinct, non-overlapping threats covering system-wide defaults and all core components."
     )
     res = invoke_structured(
@@ -137,8 +147,9 @@ def _stride_control_plane_node(
         "Control-Plane Components described in the system documentation. "
         "Check Spoofing, Tampering, Repudiation, Information Disclosure, Denial of Service, Elevation of Privilege."
     )
+    arch_ctx = prepare_doc_context(state["arch_docs"], 60000, label="exp1.arch_docs")
     user_prompt = (
-        f"System Architecture Documentation:\n\n{state['arch_docs'][:60000]}\n\n"
+        f"System Architecture Documentation:\n\n{arch_ctx}\n\n"
         "List 10-14 high-signal threats covering system-wide defaults, transport/storage cryptography, "
         "authentication, auditability, resource-exhaustion DoS, and control-plane privilege separation."
     )
@@ -168,9 +179,10 @@ def _stride_worker_node(
         "described in the system documentation. Avoid duplicating threats already found in Pass 1."
     )
     existing = json.dumps([t["title"] for t in state.get("draft_threats", [])])
+    arch_ctx = prepare_doc_context(state["arch_docs"], 60000, label="exp1.arch_docs")
     user_prompt = (
         f"Already identified Pass 1 titles: {existing}\n\n"
-        f"System Architecture Documentation:\n\n{state['arch_docs'][:60000]}\n\n"
+        f"System Architecture Documentation:\n\n{arch_ctx}\n\n"
         "List 8-12 additional threats across worker components, node-to-control-plane trust boundaries, "
         "local IPC, credential handling, and routing/runtime interfaces."
     )
@@ -209,9 +221,10 @@ def _reviewer_node(
         "Check for missing component coverage, unexamined default configurations, implicit trust assumptions, "
         "concurrency/timing hazards, silent enforcement gaps, and overly generic or unsupported draft threats."
     )
-    draft_summary = json.dumps(state["draft_threats"], indent=2)[:40000]
+    draft_summary = prepare_doc_context(json.dumps(state["draft_threats"], indent=2), 40000, label="exp1.draft_threats")
+    arch_ctx = prepare_doc_context(state["arch_docs"], 60000, label="exp1.arch_docs")
     user_prompt = (
-        f"System Architecture:\n{state['arch_docs'][:60000]}\n\n"
+        f"System Architecture:\n{arch_ctx}\n\n"
         f"Draft Threats:\n{draft_summary}\n\n"
         "Return a structured ThreatReviewCritique flagging unsupported/duplicate draft IDs, missing architectural areas, "
         "critique notes, and whether revision is required."
@@ -242,9 +255,11 @@ def _refiner_node(
         "Remove unsupported or duplicated items flagged by the critique, keep valid draft threats, and address "
         "each missing architectural area grounded strictly in the system documentation."
     )
+    arch_ctx = prepare_doc_context(state["arch_docs"], 60000, label="exp1.arch_docs")
+    draft_ctx = prepare_doc_context(json.dumps(state["draft_threats"], indent=2), 40000, label="exp1.draft_threats")
     user_prompt = (
-        f"System Architecture:\n{state['arch_docs'][:60000]}\n\n"
-        f"Draft Threats:\n{json.dumps(state['draft_threats'], indent=2)[:40000]}\n\n"
+        f"System Architecture:\n{arch_ctx}\n\n"
+        f"Draft Threats:\n{draft_ctx}\n\n"
         f"Reviewer Critique:\n{json.dumps(state.get('review_critique', {}), indent=2)}\n\n"
         "Return the refined ThreatModelReport with critique notes preserved in `reviewer_notes`."
     )
@@ -339,6 +354,7 @@ def run_exp1(
     provider: str | None = None,
     tracker: UsageTracker | None = None,
     rate_limiter: RateLimiter | None = None,
+    resume: bool = False,
 ) -> dict[str, Any]:
     """Run Experiment 1 across models, LangGraph setups, and repeated runs."""
     setups = setups or ["single_prompt", "stride_checklist", "generator_reviewer"]
@@ -354,11 +370,13 @@ def run_exp1(
     results_summary: list[dict[str, Any]] = []
     hand_audit_rows: list[dict[str, Any]] = []
     output_dir.mkdir(parents=True, exist_ok=True)
+    ckpt_dir = output_dir / ".checkpoints"
 
     for model_name in models:
         for setup in setups:
             run_matched_sets: list[set[str]] = []
             run_coverages: list[float] = []
+            run_latencies: list[float] = []
             run_reports: list[dict[str, Any]] = []
             binary_matrix: list[list[int]] = [[] for _ in ref_ids]
 
@@ -372,18 +390,28 @@ def run_exp1(
             )
 
             for run_idx in range(1, n_runs + 1):
-                state_out = compiled.invoke(
-                    {
-                        "arch_docs": arch_docs,
-                        "setup_name": setup,
-                        "model_name": model_name,
-                        "draft_threats": [],
-                        "review_critique": {},
-                        "revision_count": 0,
-                        "final_report": {},
-                    }
-                )
-                report = state_out["final_report"]
+                ckpt_file = ckpt_dir / f"exp1_{model_name}_{setup}_run{run_idx}.json"
+                cached = load_checkpoint(ckpt_file) if resume else None
+                if cached and "report" in cached:
+                    report = cached["report"]
+                    wall_s = float(cached.get("wall_latency_s", 0.0))
+                else:
+                    t0 = time.perf_counter()
+                    state_out = compiled.invoke(
+                        {
+                            "arch_docs": arch_docs,
+                            "setup_name": setup,
+                            "model_name": model_name,
+                            "draft_threats": [],
+                            "review_critique": {},
+                            "revision_count": 0,
+                            "final_report": {},
+                        }
+                    )
+                    wall_s = round(time.perf_counter() - t0, 3)
+                    report = state_out["final_report"]
+                    if resume:
+                        save_checkpoint(ckpt_file, {"report": report, "wall_latency_s": wall_s})
                 threats = report.get("threats", [])
                 pred_texts = [
                     f"{t.get('title', '')} ({t.get('component', '')} / {t.get('stride_category', '')}): {t.get('description', '')}"
@@ -393,7 +421,8 @@ def run_exp1(
                 matched = set(score["matched_ref_ids"])
                 run_matched_sets.append(matched)
                 run_coverages.append(score["coverage"])
-                run_reports.append({"run": run_idx, "score": score, "threats": threats})
+                run_latencies.append(wall_s)
+                run_reports.append({"run": run_idx, "wall_latency_s": wall_s, "score": score, "threats": threats})
 
                 for i, rid in enumerate(ref_ids):
                     binary_matrix[i].append(1 if rid in matched else 0)
@@ -427,6 +456,7 @@ def run_exp1(
                 "mean_coverage": mean_cov,
                 "std_coverage": std_cov,
                 "run_coverages": run_coverages,
+                "mean_wall_latency_s": round(sum(run_latencies) / max(1, len(run_latencies)), 3),
                 "pairwise_jaccard": jaccard,
                 "fleiss_kappa": fleiss,
                 "mean_predicted_count": round(
